@@ -1,7 +1,7 @@
 # nanovid-go
 
-[nanovid](../nanovid)（Swift / AVFoundation）を [MyGo](https://mygo.run/) で作り直す。
-いまはレンダラと、それを確かめる CLI まで。
+[nanovid](../nanovid)（Swift / AVFoundation）を [MyGo](https://mygo.run/) で作り直したもの。
+画面は MyGo のネイティブ UI（WebView なし）。レンダラ・編集アプリ・MCP・検査用 CLI がある。
 
 - Go 1.27 以上、MyGo v1.0.0-beta.2
 - 既存の `.nanovid`（Swift 版の `project.json`）をそのまま読み書きできる
@@ -12,8 +12,11 @@
 model/      編集内容（Project・Clip・Track・テンプレート）。Swift 版と同じ JSON。描画にも OS にも触らない
 timeline/   プロジェクト → 「どのコマに何が見え、何が鳴るか」（Plan）。純粋な計算
 render/     Plan → MyGo の render.Composition（絵と音）。書き出し・1 コマ描画・プレビューが同じ経路を通る
-preview/    再生して見る画面（MyGo のネイティブ UI）
-cmd/nanovid-app  アプリ（いまはプレビューだけ）
+preview/    再生して見る部品（絵・音・再生の操作）
+editor/     編集の操作（Store: 取り消し・選択・分割・移動・抜き取り・無音カット・字幕・コピーと貼り付け）。UI に触らない
+studio/     編集アプリの画面（素材とテロップ・プレビュー・インスペクタ・タイムライン／字幕タブ・テンプレート編集）と MCP
+cmd/nanovid-app  アプリ（プロジェクトごとに 1 ウィンドウ）
+internal/exportjob  書き出しと 1 コマ描画を別プロセスで走らせる
 internal/check   描いた絵の比較と、書き出しの往復検査（CLI と go test の両方から使う）
 internal/sample  検査用のプロジェクトと素材を作る（素材は ffmpeg で作る）
 cmd/nanovid      検査用 CLI
@@ -40,11 +43,62 @@ Swift 版は `AVMutableComposition` とカスタムコンポジタ（Core Image�
 
 時刻はモデルでは秒（Swift 版と同じ）、計画からはコマ番号で扱う。編集でコマ境界に寄せてあるので丸めるだけでよい。
 
-## プレビュー
+## アプリ
 
 ```sh
-go run ./cmd/nanovid-app [プロジェクト.nanovid]     # 引数が無ければ「開く」パネル（⌘O）
+go run ./cmd/nanovid-app [プロジェクト.nanovid ...]   # 引数が無ければ新しいプロジェクト
+go tool mygo build                                    # dist/darwin-arm64/Nanovid Go.app と dmg
 ```
+
+- 左: 素材（読み込み・ドロップ・「並べる」）とテロップのテンプレート（置く・編集・複製・消す）。
+  タイムラインへドラッグして置ける
+- 真ん中: プレビューと再生の操作。右: 選んだクリップ（または プロジェクト）のインスペクタ
+- 下: タイムライン（クリック・Shift・囲んで選ぶ、端で長さ、真ん中で移動とトラックの移動、⌘＋スクロールで拡大）と
+  字幕タブ（テキストクリップを出る順に並べ、その場で打ち替える）
+- テンプレートの編集はダイアログ。レイヤー（テキスト・図形）、配置、文字と図形の見た目、props（クリップごとに
+  上書きできる項目）を編集し、保存で 1 回の取り消しにまとめる
+- ファイル: 新規 ⌘N、開く ⌘O、保存 ⌘S、別名で保存 ⇧⌘S、書き出し ⌘E、素材を読み込む ⌘I、字幕を SRT / VTT で書き出す。
+  閉じるときに未保存なら尋ねる。最近使った書類は OS の一覧に入る
+- 無音カット（ゆるめ・ふつう・きつめ）と、Q / W で範囲を抜いて詰める抜き取り
+
+### キー
+
+| キー | 操作 |
+|---|---|
+| Space / K / ⌘K | 再生・一時停止 |
+| ← → / Shift+← → | 1 コマ / 10 コマ |
+| J / L | 1 秒戻る / 進む |
+| Home / End | 頭 / 終わり |
+| S / ⌘B | 再生ヘッドで分割 |
+| D | 複製 |
+| Q / W | 抜く範囲の始め / 終わり（抜いて詰める） |
+| Delete / ⌥⌘Delete | 削除 / 詰めて削除 |
+| Esc / ⌘A / ⇧⌘A | 選択を外す / すべて選ぶ / 選択を外す |
+| ⌘Z / ⇧⌘Z | 取り消す / やり直す（200 回まで。続けて動かす・打つのは 1 回にまとめる） |
+| ⌘C / ⌘X / ⌘V | コピー / 切り取り / 貼り付け（素材とテンプレートごと。別のウィンドウへも） |
+| = / - | タイムラインの拡大 / 縮小 |
+
+### 書き出しは別プロセス
+
+MyGo の ui のシグナルの仕組みはプロセスに 1 つで、画面のスレッドのもの。ウィンドウを開いたまま
+別のゴルーチンで `render.Video` を回すと取り合いになって落ちる。そこで書き出しと 1 コマの描画（MCP の
+`render_frame`）は、アプリ自身（または CLI）を最後の引数 `__export-worker` で起こし直して走らせる。
+プロジェクトは標準入力に JSON で渡し、進み具合（`P 済んだコマ 全コマ`）・警告（`W`）・絵（`I base64`）を
+標準出力で受け取る。中止すると書きかけのファイルは消す。
+
+### MCP（AI から操作する）
+
+ツールバーの「AI 操作」で、Swift 版と同じ `http://127.0.0.1:47231/mcp`（Streamable HTTP）に立てる。
+`NANOVID_MCP=1` で起動すると最初から立てる。操作するのはいちばん手前のウィンドウ。
+
+```sh
+claude mcp add --transport http nanovid http://127.0.0.1:47231/mcp
+```
+
+ツールは Swift 版と同じ名前・引数の 21 個（`get_project`・`import_media`・`add_clip`・`split`・`seek`・
+`render_frame`・`cut_silence`・`export_video` など）。`export_audio` と `export_recordings` は無い。
+
+## プレビューの作り
 
 - 絵は書き出しと同じ Composition を `render.NewPlayer` で流す。CPU で描くので、幅 960 px に縮めて描く
   （`PreviewComposition`。置き場所は同じで、1 DIP あたりの px を変えるだけ。素材の映像も縮めて読む）。
@@ -53,7 +107,10 @@ go run ./cmd/nanovid-app [プロジェクト.nanovid]     # 引数が無けれ�
 - 音は `render.Mixer`（audio.Decoder）がタイムラインの音を鳴らす端から混ぜ、`audio.Player` で鳴らす。
   素材は開いたまま少しずつ読むだけで、展開もキャッシュもしない。絵の位置と 120ms 以上ずれたら合わせ直す
 - 右にいま映っているコマのレイヤー（前面が上、半透明なら不透明度）と、描かない・鳴らさないクリップ
-- 操作: Space 再生／一時停止、← → コマ送り、Shift+← → 1 秒、Home / End
+- 編集すると 150ms 待ってから計画を作り直す（素材を開くのは別のゴルーチン、開いた素材は作り直しをまたいで使い回す）
+- 止まっているときの絵は、そのコマを別のゴルーチンで `render.Still` で描いて重ねる。MyGo beta.2 では
+  クリックなどの処理の中からプレイヤーをシークすると、何も載っていないコマ（黒）が映るため。
+  `NANOVID_DEBUG_STILL=ディレクトリ` で描いた絵を PNG で書き出せる
 
 ## 確かめる
 
@@ -68,6 +125,7 @@ bin/nanovid export /tmp/s/sample.nanovid -o /tmp/s/out.mp4
 bin/nanovid verify /tmp/s/sample.nanovid --out /tmp/s/verify                 # 書き出した動画を読み戻して 1 コマ描画と比べる
 
 go test ./...          # 書き出しのメモリ上限の試験も含む（-short で飛ばす）
+NANOVID_SHOT=/tmp/s/studio.png go test ./studio -run Screenshot   # 編集画面を PNG で撮る
 ```
 
 ### 方針を試験で守る
@@ -85,12 +143,21 @@ go test ./...          # 書き出しのメモリ上限の試験も含む（-sho
 
 ## Swift 版との違い・まだのこと
 
+移していないもの（MyGo に API が無い）:
+
+- 録音（マイクの API が無い）と、MCP の `export_recordings`
+- 字幕の自動生成（音声認識が無い）
+- MCP の `export_audio`、アプリ内の「最近使ったプロジェクト」画面（OS の最近使った書類には入る）
+
+そのほか:
+
 - 行送りは近似（CoreText の「書体の高さ＋lineSpacing」を、MyGo の「文字の大きさの倍数」1.2＋lineSpacing で置き換え）
 - フォントの太さは NSFont.Weight（-1…1）を CSS の 100…900 に丸めている
 - 音はクリップが鳴る長さぶんをメモリに展開する。素材全体よりはずっと小さいが、長いクリップ
   （1 時間の収録をそのまま置くなど）ではそのぶん要る（48kHz ステレオで 1 時間 約 1.4GB）。
   MyGo の書き出しが流し込みの音を受け取れるようになれば、そちらへ移す
-- 編集 UI（タイムライン・インスペクタ）、無音カット、字幕の自動生成、録音、MCP はまだ
 - プレビューでシークすると、MyGo はその前のコマをすべて組み立て直す（描かず、素材も読まない）。
   長いタイムラインでの重さはまだ測っていない
 - プレビューの音と絵が合っているかは、耳では確かめていない（試験は混ぜた音の位置と音量まで）
+- 止まっているときの絵の重ね描きは、実際のウィンドウではまだ見ていない（ウィンドウの無い ui.Tester では
+  別のゴルーチンからシグナルの仕組みを使えないので、試験では切っている）
