@@ -266,6 +266,22 @@ func (p *Preview) VideoView() {
 	})
 }
 
+// LiveTime は再生中なら、いま映している位置のタイムライン上の時刻（秒）を、コマに丸めずに返す。
+// バインディングの Position は 0.25 秒刻みでしか知らせないので、毎フレーム描くものはこれを読む。
+// 追従はしない（読む側が Painter.AnimationFrame で次のフレームを頼む）。
+func (p *Preview) LiveTime() (float64, bool) {
+	t := ui.Untrack(func() float64 {
+		if !p.Player.IsPlaying() {
+			return -1
+		}
+		c := p.R.Plan.Canvas
+		start := c.FrameTime(p.R.Plan.First)
+		end := c.FrameTime(p.R.Plan.First + p.Frames())
+		return min(start+p.Player.Position().Seconds(), end)
+	})
+	return t, t >= 0
+}
+
 // TimelineTime はコマのタイムライン上の時刻（秒）。
 func (p *Preview) TimelineTime(frame int) float64 {
 	return p.R.Plan.Canvas.FrameTime(p.R.Plan.First + frame)

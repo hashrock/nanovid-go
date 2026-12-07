@@ -246,6 +246,9 @@ func (st *Studio) lanesCanvas() {
 	ui.Effect(func() {
 		st.rev.Get()
 		st.playhead.Get()
+		if pr := st.prev.Get(); pr != nil {
+			pr.Player.IsPlaying() // 再生を始めたら、毎フレーム描き始める
+		}
 		st.zoom.Get()
 		st.scrollX.Get()
 		el.Repaint()
@@ -503,6 +506,14 @@ func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 	}
 	// 再生ヘッド
 	ph := x(st.playhead.Peek())
+	if pr := st.prev.Peek(); pr != nil {
+		// 再生中は playhead（コマ単位、0.25 秒ごとにしか知らされない）ではなく
+		// プレイヤーの時計から毎フレーム描く。
+		if t, ok := pr.LiveTime(); ok {
+			ph = x(t)
+			p.AnimationFrame()
+		}
+	}
 	p.Line(ph, oy, ph, oy+r.H, 1.5, s.Hex("#e5484d"))
 	var tri ui.Path
 	tri.MoveTo(ph-5, oy)
