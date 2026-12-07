@@ -358,3 +358,25 @@ func TestCaptionsTab(t *testing.T) {
 	}
 	_ = id
 }
+
+func TestTimelineScrollbar(t *testing.T) {
+	st, tt := sampleStudio(t)
+	st.zoom.Set(400) // 全体が見えないくらい拡大する
+	tt.Advance(20 * time.Millisecond)
+	r, ok := tt.Find("タイムラインの横スクロール")
+	if !ok {
+		t.Fatal("横スクロールバーが無い")
+	}
+	tt.ClickAt(ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2})
+	tt.Advance(20 * time.Millisecond)
+	view, total := st.scrollSpan()
+	if got := st.scrollX.Peek(); math.Abs(got-(total-view)) > 0.01 {
+		t.Fatalf("右端の溝を押すと終わりまで: scrollX %v, 全体 %v, 見える %v", got, total, view)
+	}
+	from := ui.Point{X: r.X + r.W - 8, Y: r.Y + r.H/2}
+	tt.Drag(from, ui.Point{X: r.X - 50, Y: from.Y})
+	tt.Advance(20 * time.Millisecond)
+	if got := st.scrollX.Peek(); got != 0 {
+		t.Fatalf("つまみを左へ引くと頭まで: %v", got)
+	}
+}

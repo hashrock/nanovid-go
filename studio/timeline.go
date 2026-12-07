@@ -83,6 +83,10 @@ func (st *Studio) timelineView() {
 					st.lanesCanvas()
 				})
 			})
+			ui.Row().Style(s.Width(s.Fill), panel).Children(func() {
+				ui.Box().Style(s.Width(headerW))
+				st.hScrollbar()
+			})
 		}, st.captionsView)
 	})
 }
@@ -156,6 +160,100 @@ func (st *Studio) trackToggle(id, label string, on bool, flip func(t *model.Trac
 		}
 		return s.Of()
 	}))
+}
+
+// MARK: - 横スクロール
+
+// scrollSpan は横スクロールの物差し：見えている長さと、スクロールできる全体の長さ（秒）。
+// 全体は中身の終わりより見えている長さの半分だけ先まで（後ろに足す余地）。
+func (st *Studio) scrollSpan() (view, total float64) {
+	w := st.lanesWidth
+	if w <= 0 {
+		w = 800
+	}
+	view = float64(w) / st.zoom.Peek()
+	p := &st.St.Project
+	total = max(p.ContentEnd(), p.OutputEnd(), st.St.Playhead) + view/2
+	return view, max(total, st.scrollX.Peek()+view)
+}
+
+// hScrollbar はタイムラインの下の横スクロールバー。つまみをドラッグするか、溝を押して動かす。
+func (st *Studio) hScrollbar() {
+	const h = 12
+	var (
+		grab   float32 = -1 // つまんだ所（つまみの左端から）。-1 ならつまんでいない
+		frozen float64      // ドラッグ中の全体の長さ（動かすと全体も変わるので固める）
+	)
+	thumb := func(r ui.Rect, total float64) (x, w float32) {
+		view, _ := st.scrollSpan()
+		w = max(24, min(r.W, r.W*float32(view/total)))
+		if total > view {
+			x = (r.W - w) * float32(st.scrollX.Peek()/(total-view))
+		}
+		return min(max(0, x), r.W-w), w
+	}
+	el := ui.Box().Style(s.Grow(1), s.Height(h)).Label("タイムラインの横スクロール")
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		_, total := st.scrollSpan()
+		if grab >= 0 {
+			total = frozen
+		}
+		x, w := thumb(ui.Rect{W: r.W}, total)
+		c := s.Palette.TextMuted.Alpha(0.35)
+		if grab >= 0 {
+			c = s.Palette.TextMuted.Alpha(0.6)
+		}
+		p.Fill(ui.Rect{X: r.X + x, Y: r.Y + 3, W: w, H: h - 6}, c, (h-6)/2)
+	})
+	ui.Effect(func() {
+		st.rev.Get()
+		st.zoom.Get()
+		st.scrollX.Get()
+		st.playhead.Get()
+		el.Repaint()
+	})
+	moveTo := func(ev ui.PointerEvent) {
+		b := el.Bounds()
+		view, _ := st.scrollSpan()
+		_, w := thumb(ui.Rect{W: b.W}, frozen)
+		if b.W <= w || frozen <= view {
+			return
+		}
+		f := float64((ev.X - grab) / (b.W - w))
+		st.scrollX.Set(max(0, min(1, f)) * (frozen - view))
+	}
+	el.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			_, frozen = st.scrollSpan()
+			x, w := thumb(ui.Rect{W: el.Bounds().W}, frozen)
+			if ev.X >= x && ev.X <= x+w {
+				grab = ev.X - x
+			} else {
+				grab = w / 2 // 溝を押したら、つまみの真ん中をそこへ
+				moveTo(ev)
+			}
+			el.Repaint()
+		case ui.PointerMove:
+			if grab >= 0 {
+				moveTo(ev)
+			}
+		case ui.PointerRelease:
+			grab = -1
+			el.Repaint()
+		}
+	})
+	el.OnScroll(func(ev ui.ScrollEvent) bool {
+		dx, dy := ev.Distance()
+		if dx == 0 {
+			dx = dy
+		}
+		st.scrollX.Set(max(0, st.scrollX.Peek()-float64(dx)/st.zoom.Peek()))
+		return true
+	})
 }
 
 // MARK: - 時刻と位置
