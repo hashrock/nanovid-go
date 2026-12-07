@@ -15,6 +15,7 @@ import (
 	"github.com/hashrock/nanovid-go/editor"
 	"github.com/hashrock/nanovid-go/internal/sample"
 	"github.com/hashrock/nanovid-go/model"
+	"github.com/hashrock/nanovid-go/preview"
 )
 
 var cli string // 書き出し役（go build した CLI）
@@ -43,7 +44,7 @@ func sampleStudio(t *testing.T) (*Studio, *ui.Tester) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := New(editor.New(p, base, path), Options{Mute: true, PreviewWidth: 480, RebuildDelay: time.Millisecond, ExportCommand: []string{cli}})
+	st := New(editor.New(p, base, path), Options{Mute: true, PreviewWidth: 480, RebuildDelay: time.Millisecond, ExportCommand: []string{cli}, Preview: preview.Options{NoStill: true}})
 	tt := ui.NewTester(st.View, 1440, 900)
 	waitPreview(t, st, tt)
 	return st, tt
@@ -303,4 +304,47 @@ func TestTemplateEditor(t *testing.T) {
 	if S.Project.Template(tmpl.ID).Name != tmpl.Name {
 		t.Error("1 回の取り消しで戻らない")
 	}
+}
+
+func TestCaptionsTab(t *testing.T) {
+	st, tt := sampleStudio(t)
+	S := st.St
+	if err := tt.Click("字幕"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(20 * time.Millisecond)
+	if !tt.HasText("00:00.50") || !tt.HasText("00:05.00") {
+		t.Fatalf("字幕の一覧: %q", tt.Texts())
+	}
+	if err := tt.Click("00:02.00"); err != nil {
+		t.Fatal(err)
+	}
+	if !near(S.Playhead, 2) || len(S.Selected) != 1 {
+		t.Errorf("時刻を押すとそこへ: %v %v", S.Playhead, S.SelectedIDs())
+	}
+	id := S.SelectedIDs()[0]
+	if err := tt.Focus("字幕の文言"); err != nil {
+		t.Fatal(err)
+	}
+	if out := os.Getenv("NANOVID_SHOT_CAPTIONS"); out != "" {
+		for range 20 {
+			tt.Advance(50 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
+		}
+		f, _ := os.Create(out)
+		png.Encode(f, tt.Image())
+		f.Close()
+	}
+	// 最初の行（0.5 秒の字幕）に打つ
+	tt.Type("！")
+	first := textClips(&S.Project)[0]
+	if v := first.Content.Text.Props["text"].String; !strings.HasSuffix(v, "！") {
+		t.Errorf("打った文字が入らない: %q", v)
+	}
+	tt.Type("？")
+	S.Undo()
+	if v := textClips(&S.Project)[0].Content.Text.Props["text"].String; strings.HasSuffix(v, "！") {
+		t.Errorf("続けて打ったぶんが 1 回の取り消しで戻らない: %q", v)
+	}
+	_ = id
 }

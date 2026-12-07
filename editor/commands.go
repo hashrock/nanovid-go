@@ -551,12 +551,28 @@ func (s *Store) UpdateSelected(key string, body func(c *model.Clip)) {
 
 // SetTextProp は選んだテキストクリップの props を書き換える。
 func (s *Store) SetTextProp(propKey string, v model.PropValue, key string) {
-	s.UpdateSelected(key, func(c *model.Clip) {
-		if c.Content.Text == nil {
-			return
+	s.SetTextPropOn(s.Selected, propKey, v, key)
+}
+
+// SetTextPropOn は ids のテキストクリップの props を書き換える。
+func (s *Store) SetTextPropOn(ids map[string]bool, propKey string, v model.PropValue, key string) {
+	if len(ids) == 0 {
+		return
+	}
+	s.EditCoalescing(key, func(p *model.Project) {
+		for ti := range p.Tracks {
+			for ci := range p.Tracks[ti].Clips {
+				c := &p.Tracks[ti].Clips[ci]
+				if !ids[c.ID] || c.Content.Text == nil {
+					continue
+				}
+				c.Content = c.Content.Clone()
+				if c.Content.Text.Props == nil {
+					c.Content.Text.Props = map[string]model.PropValue{}
+				}
+				c.Content.Text.Props[propKey] = v
+			}
 		}
-		c.Content = c.Content.Clone()
-		c.Content.Text.Props[propKey] = v
 	})
 }
 

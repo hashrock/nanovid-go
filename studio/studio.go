@@ -22,6 +22,8 @@ import (
 type Options struct {
 	// Mute はプレビューの音を鳴らさない（試験用）。
 	Mute bool
+	// Preview はプレビューの作り方（幅・音の有無は上の欄が優先）。
+	Preview preview.Options
 	// PreviewWidth はプレビューを描く幅（0 なら 960）。
 	PreviewWidth int
 	// RebuildDelay はプロジェクトが変わってからプレビューを作り直すまで（0 なら 150ms）。
@@ -68,6 +70,7 @@ type Studio struct {
 	zoom       *ui.Signal[float64] // 1 秒あたりの DIP
 	scrollX    *ui.Signal[float64] // 左端の秒
 	lanesWidth float32             // 最後に描いた幅
+	bottomTab  *ui.Signal[int]     // 下段: 0 タイムライン、1 字幕
 
 	templates *templateEditor
 
@@ -93,6 +96,7 @@ func New(st *editor.Store, o Options) *Studio {
 		progress:   ui.NewSignal(0.0),
 		zoom:       ui.NewSignal(80.0),
 		scrollX:    ui.NewSignal(0.0),
+		bottomTab:  ui.NewSignal(0),
 	}
 }
 
@@ -195,7 +199,9 @@ func (st *Studio) rebuild() {
 				st.previewErr.Set(err.Error())
 				return
 			}
-			p, err := preview.New(r, preview.Options{Width: st.o.PreviewWidth, Mute: st.o.Mute})
+			po := st.o.Preview
+			po.Width, po.Mute = st.o.PreviewWidth, st.o.Mute || po.Mute
+			p, err := preview.New(r, po)
 			if err != nil {
 				st.previewErr.Set(err.Error())
 				return

@@ -76,19 +76,21 @@ var dragSerial int
 func (st *Studio) timelineView() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(260)).Children(func() {
 		st.timelineBar()
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
-				st.trackHeaders()
-				st.lanesCanvas()
+		ui.Show(func() bool { return st.bottomTab.Get() == 0 }, func() {
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start)).Children(func() {
+					st.trackHeaders()
+					st.lanesCanvas()
+				})
 			})
-		})
+		}, st.captionsView)
 	})
 }
 
 // timelineBar はタイムラインの上の操作（拡大縮小・トラックの追加）。
 func (st *Studio) timelineBar() {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), panel).Children(func() {
-		ui.Text("タイムライン").Style(heading)
+		ui.Segmented(st.bottomTab, "タイムライン", "字幕")
 		ui.Spacer()
 		ui.Button("映像トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackVideo) })
 		ui.Button("音声トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackAudio) })

@@ -7,6 +7,8 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"image/png"
 	"log"
 	"os"
 	"path/filepath"
@@ -31,6 +33,12 @@ func main() {
 		openProject(path)
 	})
 	mygo.App.WhenReady(func() {
+		// NANOVID_MCP=1 なら、AI から操作する MCP サーバを最初から入れておく。
+		if os.Getenv("NANOVID_MCP") == "1" {
+			if err := studio.SharedMCP().Start(); err != nil {
+				log.Println(err)
+			}
+		}
 		if !opened {
 			newProject()
 		}
@@ -94,7 +102,18 @@ func openProject(path string) {
 func show(st *editor.Store) {
 	var win *mygo.Window
 	self, _ := os.Executable()
-	sv := studio.New(st, studio.Options{Host: host{&win}, ExportCommand: []string{self}})
+	o := studio.Options{Host: host{&win}, ExportCommand: []string{self}}
+	// NANOVID_DEBUG_STILL にディレクトリを渡すと、止まっているときの絵を PNG で書く（確かめる用）。
+	if dir := os.Getenv("NANOVID_DEBUG_STILL"); dir != "" {
+		o.Preview.StillHook = func(frame int, img *image.RGBA) {
+			f, err := os.Create(filepath.Join(dir, fmt.Sprintf("still-%05d.png", frame)))
+			if err == nil {
+				png.Encode(f, img)
+				f.Close()
+			}
+		}
+	}
+	sv := studio.New(st, o)
 	win = mygo.NewWindow(mygo.WindowOptions{
 		Title:     st.Project.Name,
 		Width:     1440,

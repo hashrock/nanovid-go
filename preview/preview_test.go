@@ -30,7 +30,7 @@ func samplePreview(t testing.TB) *Preview {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := New(r, Options{Width: 480, Mute: true})
+	p, err := New(r, Options{Width: 480, Mute: true, NoStill: true})
 	if err != nil {
 		t.Fatal(err)
 	}

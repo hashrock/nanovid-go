@@ -7,6 +7,8 @@ package preview
 
 import (
 	"fmt"
+	"image"
+	"log"
 	"math"
 	"time"
 
@@ -25,6 +27,11 @@ type Options struct {
 	Width int
 	// Mute は音を鳴らさない（試験用。音の出口を開かない）。
 	Mute bool
+	// NoStill は止まっているときの絵を別に描かない（試験用）。ウィンドウの無い ui.Tester では
+	// 別のゴルーチンからシグナルの仕組みを使えないため。
+	NoStill bool
+	// StillHook は止まっているときの絵ができるたびに呼ばれる（確かめる用。nil でよい）。
+	StillHook func(frame int, img *image.RGBA)
 }
 
 // Preview は 1 つのプロジェクトの再生。
@@ -36,6 +43,19 @@ type Preview struct {
 	// shown は止まっているときに映っているコマ。シークとコマ送りで決まる。
 	// 再生中は Player.Position から求める。
 	shown *ui.Signal[int]
+
+	// still は止まっているときに上に重ねる、shown のコマの絵（stillAt のコマ）。
+	//
+	// MyGo のプレイヤーはシークの場でコマを組み立てるが、クリックなどの処理の中から
+	// シークすると、組み立てに使うシグナルの更新がその処理の終わりまで遅れ、
+	// 何も載っていないコマを描いてしまう（beta.2）。そこで止まっているときの絵は
+	// 別のゴルーチンで描き（組み立ては処理の外の、画面のスレッドで行われる）、上に重ねる。
+	still   *ui.Signal[*ui.Bitmap]
+	stillAt int
+	stillN  int // 頼んだ回数（古い結果を捨てる）
+	ctx     *ui.Context
+	comp    mrender.Composition
+	o       Options
 }
 
 // New は再生を用意する。止まった状態で最初のコマを映す。
@@ -43,12 +63,14 @@ func New(r *render.Renderer, o Options) (*Preview, error) {
 	if o.Width == 0 {
 		o.Width = 960
 	}
-	player, err := mrender.NewPlayer(r.PreviewComposition(o.Width))
+	comp := r.PreviewComposition(o.Width)
+	player, err := mrender.NewPlayer(comp)
 	if err != nil {
 		return nil, err
 	}
 	player.Pause()
-	p := &Preview{R: r, Player: player, fps: float64(r.Plan.Canvas.FPS), shown: ui.NewSignal(0)}
+	p := &Preview{R: r, Player: player, fps: float64(r.Plan.Canvas.FPS), shown: ui.NewSignal(0),
+		still: ui.NewSignal[*ui.Bitmap](nil), stillAt: -1, comp: comp, o: o}
 	if !o.Mute {
 		p.sound = audio.NewPlayer(r.NewMixer())
 	}
@@ -57,6 +79,7 @@ func New(r *render.Renderer, o Options) (*Preview, error) {
 
 // Close は再生を止め、開いている素材を閉じる。
 func (p *Preview) Close() {
+	p.stillN++ // 描きかけの絵は捨てる
 	p.Player.Close()
 	if p.sound != nil {
 		p.sound.Close()
@@ -91,6 +114,44 @@ func (p *Preview) Seek(frame int) {
 	if p.sound != nil {
 		p.sound.Seek(p.timeOf(frame))
 	}
+	if !p.Player.Playing() {
+		p.requestStill(frame)
+	}
+}
+
+// requestStill は止まっているときの絵を描く（別のゴルーチンで。できたら重ねる）。
+func (p *Preview) requestStill(frame int) {
+	if p.o.NoStill || p.stillAt == frame && p.still.Peek() != nil {
+		return
+	}
+	p.stillN++
+	n := p.stillN
+	c := p.ctx
+	if c == nil {
+		return // 画面に載ってから（Attach）描く
+	}
+	comp := p.comp
+	go func() {
+		img, err := mrender.Still(comp, frame, mrender.Options{Workers: 1})
+		if err != nil {
+			log.Printf("プレビュー: %d コマ目を描けない: %v", frame, err)
+		}
+		c.Post(func() {
+			if n != p.stillN || err != nil {
+				return
+			}
+			p.stillAt = frame
+			p.still.Set(ui.NewBitmap(img))
+			if p.o.StillHook != nil {
+				p.o.StillHook(frame, img)
+			}
+		})
+	}()
+}
+
+// StillShown は、止まっていて描いた絵を重ねているか（試験用）。
+func (p *Preview) StillShown() bool {
+	return !p.Player.IsPlaying() && p.still.Get() != nil && p.stillAt == p.shown.Get()
 }
 
 // Step はコマ送り（n が負なら戻す）。再生中なら止める。
@@ -118,7 +179,9 @@ func (p *Preview) Pause() {
 		return
 	}
 	p.Player.Pause()
-	p.shown.Set(p.FrameAt(p.Player.Position()))
+	f := p.FrameAt(p.Player.Position())
+	p.shown.Set(f)
+	p.requestStill(f)
 }
 
 // syncSound は音を絵に付いていかせる。再生・停止に合わせて鳴らし・止め、
@@ -166,8 +229,15 @@ func (p *Preview) View() {
 	})
 }
 
-// Attach は音を絵に付いていかせる。画面に載せるとき一度呼ぶ（外れると止まる）。
-func (p *Preview) Attach() { p.syncSound() }
+// Attach は音を絵に付いていかせ、止まっているときの絵を描き始める。
+// 画面に載せるとき一度呼ぶ（外れると止まる）。
+func (p *Preview) Attach() {
+	p.ctx = ui.Current()
+	p.syncSound()
+	if !p.Player.Playing() {
+		p.requestStill(p.shown.Peek())
+	}
+}
 
 // Shortcuts は再生のキー操作（Space、← →、Shift+← →、Home / End）。
 func (p *Preview) Shortcuts() {
@@ -183,7 +253,16 @@ func (p *Preview) Shortcuts() {
 // VideoView は絵だけ（黒地に縦横比を保って収める）。
 func (p *Preview) VideoView() {
 	ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(s.Hex("#000000")), s.Padding(8)).Children(func() {
-		ui.Video(p.Player).Fit(ui.Contain).Label("プレビュー").Style(s.Width(s.Fill), s.Height(s.Fill))
+		v := ui.Video(p.Player).Fit(ui.Contain).Label("プレビュー").Style(s.Width(s.Fill), s.Height(s.Fill))
+		v.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			if bm := p.still.Peek(); bm != nil && !p.Player.Playing() && p.stillAt == p.shown.Peek() {
+				pt.Image(bm, r, ui.Contain)
+			}
+		})
+		ui.Effect(func() {
+			p.StillShown()
+			v.Repaint()
+		})
 	})
 }
 
