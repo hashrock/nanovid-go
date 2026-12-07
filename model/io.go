@@ -78,3 +78,24 @@ func Save(p Project, dir string) error {
 	}
 	return os.WriteFile(filepath.Join(dir, ProjectFileName), data, 0o644)
 }
+
+// SaveTo は path へ保存する。.json で終われば JSON 1 ファイル、それ以外は .nanovid パッケージ。
+// 書きかけで落ちても前の版が壊れないよう、隣に書いてから置き換える。
+func SaveTo(p Project, path string) error {
+	file := path
+	if filepath.Ext(path) != ".json" {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			return err
+		}
+		file = filepath.Join(path, ProjectFileName)
+	}
+	data, err := Encode(p)
+	if err != nil {
+		return err
+	}
+	tmp := file + ".saving"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, file)
+}

@@ -1,6 +1,7 @@
 package render_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -190,4 +191,18 @@ func rms(v []float32) float64 {
 		sum += float64(x) * float64(x)
 	}
 	return math.Sqrt(sum / float64(max(1, len(v))))
+}
+
+func TestLevels(t *testing.T) {
+	r := sampleRenderer(t)
+	origin, rms, err := r.Levels(context.Background(), 0.01)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if origin != 0 || len(rms) != 600 {
+		t.Fatalf("origin=%v 窓 %d 個（期待 600）", origin, len(rms))
+	}
+	if rms[0] > 0.01 || rms[300] < 0.1 {
+		t.Errorf("頭はフェードで小さく、真ん中は鳴る: %v %v", rms[0], rms[300])
+	}
 }

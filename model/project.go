@@ -117,6 +117,21 @@ func (c *Clip) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// NewClipDefaults は新しく作るクリップに、JSON で省いたときと同じ既定値を入れる
+// （不透明度・音量 1、変形なし）。すでに値があればそのまま。
+func NewClipDefaults(c Clip) Clip {
+	if c.Opacity == 0 {
+		c.Opacity = 1
+	}
+	if c.Volume == 0 {
+		c.Volume = 1
+	}
+	if c.Transform == (Transform{}) {
+		c.Transform = Identity
+	}
+	return c
+}
+
 func (c Clip) End() float64 { return c.Start + c.Duration }
 
 // Contains は t がクリップの [始まり, 終わり) に入るか。
