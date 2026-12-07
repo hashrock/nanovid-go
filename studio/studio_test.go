@@ -238,3 +238,24 @@ func TestStudioScreenshot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 入力欄に文字を打っている間は、S や Delete が編集の操作に取られない。
+func TestTypingDoesNotTriggerShortcuts(t *testing.T) {
+	st, tt := sampleStudio(t)
+	S := st.St
+	S.ClearSelection()
+	tt.Advance(20 * time.Millisecond)
+	if err := tt.Focus("プロジェクトの名前"); err != nil {
+		t.Fatal(err)
+	}
+	n := len(S.Project.Tracks[0].Clips)
+	st.SetPlayhead(1)
+	tt.Type("sdq")
+	tt.Key(0, ui.KeyBackspace)
+	if len(S.Project.Tracks[0].Clips) != n || S.ExtractStart != nil {
+		t.Error("入力中のキーで編集の操作が走った")
+	}
+	if !strings.HasSuffix(S.Project.Name, "sd") {
+		t.Errorf("名前が打てていない: %q", S.Project.Name)
+	}
+}

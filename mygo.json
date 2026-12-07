@@ -1,0 +1,11 @@
+{
+  "name": "Nanovid Go",
+  "slug": "nanovid-go",
+  "identifier": "com.hashrock.nanovid-go",
+  "version": "0.1.0",
+  "main": "./cmd/nanovid-app",
+  "webview": false,
+  "fileAssociations": [
+    { "ext": ["nanovid"], "name": "nanovid Project", "mimeType": "application/x-nanovid" }
+  ]
+}

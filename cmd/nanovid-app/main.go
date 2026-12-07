@@ -23,14 +23,17 @@ import (
 
 func main() {
 	exportjob.Main() // 書き出し役として起こされたなら、書き出して終わる
+	// .nanovid は Finder ではパッケージ（中身は project.json と素材）。開くのはどちらでもよい。
+	mygo.App.SetOpenFileExtensions("nanovid", "json")
+	opened := false
+	mygo.App.OnOpenFile(func(path string) {
+		opened = true
+		openProject(path)
+	})
 	mygo.App.WhenReady(func() {
-		if len(os.Args) > 1 {
-			for _, p := range os.Args[1:] {
-				openProject(p)
-			}
-			return
+		if !opened {
+			newProject()
 		}
-		newProject()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -80,6 +83,7 @@ func openProject(path string) {
 		return
 	}
 	abs, _ := filepath.Abs(path)
+	mygo.App.AddRecentDocument(abs)
 	if p.Name == "" {
 		p.Name = strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
 	}
