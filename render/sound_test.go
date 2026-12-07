@@ -206,3 +206,29 @@ func TestLevels(t *testing.T) {
 		t.Errorf("頭はフェードで小さく、真ん中は鳴る: %v %v", rms[0], rms[300])
 	}
 }
+
+func TestMonoPCM(t *testing.T) {
+	r := sampleRenderer(t)
+	var total int
+	var last float64 = -1
+	var loud bool
+	err := r.MonoPCM(context.Background(), 16000, 1, func(s []float32, at float64) error {
+		if want := float64(total) / 16000; math.Abs(at-want) > 1e-9 || at <= last {
+			t.Fatalf("隙間なく順に: at=%v want=%v", at, want)
+		}
+		last = at
+		total += len(s)
+		for _, v := range s {
+			if v > 0.1 || v < -0.1 {
+				loud = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 6*16000 || !loud {
+		t.Errorf("6 秒ぶん（%d）、鳴っている所がある: %v", total, loud)
+	}
+}

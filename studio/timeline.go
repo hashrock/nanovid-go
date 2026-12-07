@@ -91,6 +91,7 @@ func (st *Studio) timelineView() {
 func (st *Studio) timelineBar() {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), panel).Children(func() {
 		ui.Segmented(st.bottomTab, "タイムライン", "字幕")
+		ui.Show(func() bool { return st.bottomTab.Get() == 1 }, st.autoSubtitlesMenu)
 		ui.Spacer()
 		ui.Button("映像トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackVideo) })
 		ui.Button("音声トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackAudio) })

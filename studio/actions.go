@@ -92,6 +92,15 @@ func (st *Studio) toolbar() {
 			m.Item("動画を書き出す… (⌘E)").OnClick(st.exportVideo)
 			m.Item("字幕を書き出す（SRT）…").OnClick(func() { st.exportSubtitles("srt") })
 			m.Item("字幕を書き出す（WebVTT）…").OnClick(func() { st.exportSubtitles("vtt") })
+			if st.CanRecord() {
+				m.Separator()
+				label := "マイクから録音"
+				if st.rec.on.Peek() {
+					label = "録音を停止"
+				}
+				m.Item(label).OnClick(st.ToggleRecording)
+				m.Item("録音をすべて書き出す…").OnClick(func() { st.exportRecordingsDialog(nil) })
+			}
 		})
 		ui.Button("取り消す").Label("取り消す").OnClick(S.Undo).Disabled(func() bool { st.rev.Get(); return !S.CanUndo() })
 		ui.Button("やり直す").Label("やり直す").OnClick(S.Redo).Disabled(func() bool { st.rev.Get(); return !S.CanRedo() })
@@ -142,6 +151,7 @@ func (st *Studio) toolbar() {
 			})
 			m.Item("入口の URL をコピー").OnClick(func() { st.ctx.WriteClipboard(MCPEndpoint) })
 		}).Tooltip("Claude などの AI に、開いているプロジェクトを編集させる")
+		st.recordControl()
 		ui.PrimaryButton("書き出す…").OnClick(st.exportVideo).Disabled(func() bool { return st.busy.Get() != "" })
 	})
 }

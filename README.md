@@ -17,6 +17,7 @@ editor/     編集の操作（Store: 取り消し・選択・分割・移動・�
 studio/     編集アプリの画面（素材とテロップ・プレビュー・インスペクタ・タイムライン／字幕タブ・テンプレート編集）と MCP
 cmd/nanovid-app  アプリ（プロジェクトごとに 1 ウィンドウ）
 internal/exportjob  書き出しと 1 コマ描画を別プロセスで走らせる
+internal/macav   録音（AVFoundation）と端末内の書き起こし（Speech）の native module。中身は swift/
 internal/check   描いた絵の比較と、書き出しの往復検査（CLI と go test の両方から使う）
 internal/sample  検査用のプロジェクトと素材を作る（素材は ffmpeg で作る）
 cmd/nanovid      検査用 CLI
@@ -60,6 +61,25 @@ go tool mygo build                                    # dist/darwin-arm64/Nanovi
 - ファイル: 新規 ⌘N、開く ⌘O、保存 ⌘S、別名で保存 ⇧⌘S、書き出し ⌘E、素材を読み込む ⌘I、字幕を SRT / VTT で書き出す。
   閉じるときに未保存なら尋ねる。最近使った書類は OS の一覧に入る
 - 無音カット（ゆるめ・ふつう・きつめ）と、Q / W で範囲を抜いて詰める抜き取り
+- 録音（macOS）: ツールバーの「● 録音」かファイルメニュー。プロジェクト（.nanovid パッケージ）の中の
+  `Recordings/rec-日時.wav` に録り、止めると録り始めた再生ヘッドの所へ音声トラックに置く。まだ保存して
+  いなければ先に保存先を選んでもらう。録音は素材の一覧の「書き出す…」で外へ写せる
+- 字幕の自動生成（macOS 26 以降）: 字幕タブの「音声から字幕を作る」。言語（日本語・English）と
+  テンプレートを選ぶと、書き出す範囲の音を端末内で書き起こし、新しいトラック「字幕（自動）」に並べる。
+  言語モデルが無ければ、取り寄せてよいかを先に尋ねる
+
+### macOS の部品（native module）と、ほかの OS
+
+録音と書き起こしは MyGo の native module（`internal/macav`。Go のインターフェースを Swift で実装）。
+`go tool mygo build` が Swift を組んで `.app` に入れ、マイクと音声認識の使用目的の説明を Info.plist に足す。
+`go run` で試すときは先に `go tool mygo native build -target host ./internal/macav` を走らせる。
+
+Swift の実装が無い OS（Linux・Windows）では作る関数が `errors.ErrUnsupported` を返し、アプリは録音と
+自動生成の操作を出さないだけで、ほかは同じに動く。Linux 向けのビルドは Mac からも確かめられる:
+
+```sh
+GOOS=linux GOARCH=amd64 go build ./... && GOOS=linux GOARCH=amd64 go vet ./...
+```
 
 ### キー
 
@@ -95,8 +115,8 @@ MyGo の ui のシグナルの仕組みはプロセスに 1 つで、画面の�
 claude mcp add --transport http nanovid http://127.0.0.1:47231/mcp
 ```
 
-ツールは Swift 版と同じ名前・引数の 21 個（`get_project`・`import_media`・`add_clip`・`split`・`seek`・
-`render_frame`・`cut_silence`・`export_video` など）。`export_audio` と `export_recordings` は無い。
+ツールは Swift 版と同じ名前・引数の 22 個（`get_project`・`import_media`・`add_clip`・`split`・`seek`・
+`render_frame`・`cut_silence`・`export_video`・`export_recordings` など）。`export_audio` は無い。
 
 ## プレビューの作り
 
@@ -143,10 +163,8 @@ NANOVID_SHOT=/tmp/s/studio.png go test ./studio -run Screenshot   # 編集画面
 
 ## Swift 版との違い・まだのこと
 
-移していないもの（MyGo に API が無い）:
+移していないもの:
 
-- 録音（マイクの API が無い）と、MCP の `export_recordings`
-- 字幕の自動生成（音声認識が無い）
 - MCP の `export_audio`、アプリ内の「最近使ったプロジェクト」画面（OS の最近使った書類には入る）
 
 そのほか:
@@ -159,5 +177,9 @@ NANOVID_SHOT=/tmp/s/studio.png go test ./studio -run Screenshot   # 編集画面
 - プレビューでシークすると、MyGo はその前のコマをすべて組み立て直す（描かず、素材も読まない）。
   長いタイムラインでの重さはまだ測っていない
 - プレビューの音と絵が合っているかは、耳では確かめていない（試験は混ぜた音の位置と音量まで）
+- 録音と字幕の自動生成は、試験では偽の部品に差し替えて流れを確かめている。マイクの許可・実際の録音・
+  言語モデルの取り寄せと書き起こしは、実機ではまだ見ていない（書き起こせる言語の一覧と、モデルの有無を
+  尋ねるところまでは `mygo native call` で Swift を呼んで確かめた）
+- 別名で保存すると、前のパッケージの中の録音は前の場所を指したまま（写さない）
 - 止まっているときの絵の重ね描きは、実際のウィンドウではまだ見ていない（ウィンドウの無い ui.Tester では
   別のゴルーチンからシグナルの仕組みを使えないので、試験では切っている）

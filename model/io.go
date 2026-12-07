@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ProjectFileName は .nanovid パッケージの中の編集内容。
@@ -72,7 +73,7 @@ func Save(p Project, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	data, err := Encode(p)
+	data, err := Encode(embedding(p, dir))
 	if err != nil {
 		return err
 	}
@@ -88,6 +89,7 @@ func SaveTo(p Project, path string) error {
 			return err
 		}
 		file = filepath.Join(path, ProjectFileName)
+		p = embedding(p, path)
 	}
 	data, err := Encode(p)
 	if err != nil {
@@ -98,4 +100,28 @@ func SaveTo(p Project, path string) error {
 		return err
 	}
 	return os.Rename(tmp, file)
+}
+
+// embedding はパッケージ dir の中にある素材（録音）を、パッケージからの相対パスにして
+// embedded を付けた写しを返す。パッケージごと動かしても素材を見失わない（Swift 版の
+// ProjectIO と同じ）。読むときは Load が絶対パスに戻す。p の素材は書き換えない。
+func embedding(p Project, dir string) Project {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return p
+	}
+	prefix := abs + string(filepath.Separator)
+	assets := make([]Asset, len(p.Assets))
+	copy(assets, p.Assets)
+	yes := true
+	for i := range assets {
+		a := &assets[i]
+		if filepath.IsAbs(a.Path) && strings.HasPrefix(filepath.Clean(a.Path), prefix) {
+			if rel, err := filepath.Rel(abs, a.Path); err == nil {
+				a.Path, a.Embedded = filepath.ToSlash(rel), &yes
+			}
+		}
+	}
+	p.Assets = assets
+	return p
 }

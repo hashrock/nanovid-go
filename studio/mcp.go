@@ -289,6 +289,12 @@ func toolDefinitions() []schema {
 			"times are relative to the start of the output range, so they match the exported video.",
 			schema{"path": str("Destination file path (absolute)."), "format": schema{"type": "string", "enum": []string{"srt", "vtt"}, "description": "Default srt."}},
 			"path"),
+		tool("export_recordings", "Copy audio recorded in Nanovid (assets with \"recording\": true in get_project) out of the "+
+			"project as WAV files, keeping their file names. Recordings live inside the .nanovid package, "+
+			"so this is how to hand them to another app. Existing files are never overwritten; "+
+			"a number is appended instead. Returns the paths written.",
+			schema{"asset_ids": strs("Recordings to export. Defaults to every recording in the project."),
+				"folder": str("Destination folder (absolute). If omitted, Nanovid shows a folder dialog and the user chooses.")}),
 	}
 }
 
@@ -459,6 +465,50 @@ func (st *Studio) callTool(ctx context.Context, name string, a args) ([]any, err
 				}
 				finish(jsonContent(map[string]any{"removed_seconds": round3(removed), "cuts": n, "duration": round3(S.Project.Duration())}), nil)
 			})
+		})
+	case "export_recordings":
+		return now(func() ([]any, error) {
+			var ids []string
+			if a.has("asset_ids") {
+				raw, err := a.rawStrs("asset_ids")
+				if err != nil {
+					return nil, err
+				}
+				all := map[string]bool{}
+				for _, r := range S.Recordings(nil) {
+					all[r.ID] = true
+				}
+				for _, id := range raw {
+					if !all[id] {
+						return nil, failure(id + " is not a recording in this project. Recordings are the assets with \"recording\": true in get_project.")
+					}
+				}
+				ids = raw
+			}
+			if len(S.Recordings(ids)) == 0 {
+				return nil, failure("This project has no recordings to export.")
+			}
+			folder := ""
+			if a.has("folder") {
+				f, err := a.str("folder")
+				if err != nil {
+					return nil, err
+				}
+				if !filepath.IsAbs(f) {
+					return nil, failure("folder must be absolute.")
+				}
+				folder = f
+			} else if h := st.o.Host; h != nil {
+				folder = h.ChooseFolder("録音を書き出す先")
+			}
+			if folder == "" {
+				return nil, failure("The user cancelled the folder dialog. Nothing was exported.")
+			}
+			written, err := S.ExportRecordings(ids, folder)
+			if err != nil {
+				return nil, err
+			}
+			return jsonContent(map[string]any{"exported": written}), nil
 		})
 	case "export_video":
 		path, err := a.str("path")
@@ -1008,7 +1058,7 @@ func (st *Studio) summary() map[string]any {
 	}
 	var assets []map[string]any
 	for _, a := range p.Assets {
-		assets = append(assets, map[string]any{"id": a.ID, "name": a.DisplayName, "kind": a.Kind, "duration": a.Duration, "path": a.Resolve(S.Base)})
+		assets = append(assets, map[string]any{"id": a.ID, "name": a.DisplayName, "kind": a.Kind, "duration": a.Duration, "path": a.Resolve(S.Base), "recording": S.IsRecording(a)})
 	}
 	out["assets"] = assets
 	var templates []map[string]any

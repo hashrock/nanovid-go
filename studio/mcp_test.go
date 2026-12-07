@@ -3,7 +3,10 @@ package studio
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/hashrock/nanovid-go/editor"
+	"github.com/hashrock/nanovid-go/model"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +134,33 @@ func TestMCP(t *testing.T) {
 	}
 	if _, isErr := c.tool("no_such_tool", nil); !isErr {
 		t.Error("知らない道具を言わない")
+	}
+	if out, isErr := c.tool("export_recordings", map[string]any{"folder": t.TempDir()}); !isErr || !strings.Contains(out, "no recordings") {
+		t.Errorf("録音が無ければ言う: %s", out)
+	}
+	// 録音を 1 つ置いて、書き出す
+	rec, _ := st.St.RecordingPath(time.Now())
+	tone := ""
+	for _, a := range st.St.Project.Assets {
+		if a.Kind == model.AssetAudio {
+			tone = a.Resolve(st.St.Base)
+		}
+	}
+	data, _ := os.ReadFile(tone)
+	os.WriteFile(rec, data, 0o644)
+	a, err := editor.Probe(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.St.PlaceRecording(a, 0)
+	if out, _ := c.tool("get_project", nil); !strings.Contains(out, `"recording": true`) {
+		t.Errorf("get_project に録音の印: %s", out)
+	}
+	dir := t.TempDir()
+	if out, isErr := c.tool("export_recordings", map[string]any{"folder": dir}); isErr || !strings.Contains(out, dir) {
+		t.Errorf("export_recordings: %s", out)
+	}
+	if out, isErr := c.tool("export_recordings", map[string]any{"asset_ids": []string{"nope"}, "folder": dir}); !isErr || !strings.Contains(out, "not a recording") {
+		t.Errorf("録音でない ID を言う: %s", out)
 	}
 }

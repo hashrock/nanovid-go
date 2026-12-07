@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/hashrock/nanovid-go/editor"
 	"github.com/hashrock/nanovid-go/internal/exportjob"
+	"github.com/hashrock/nanovid-go/internal/macav"
 	"github.com/hashrock/nanovid-go/model"
 	"github.com/hashrock/nanovid-go/studio"
 )
@@ -74,6 +76,22 @@ func (h host) SaveFile(title, name string, exts []string) string {
 	return path
 }
 
+func (h host) ChooseFolder(title string) string {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: *h.win, Title: title, Directory: true, CreateDirectories: true})
+	if err != nil || len(paths) == 0 {
+		return ""
+	}
+	return paths[0]
+}
+
+func (h host) Confirm(message, detail, ok string) bool {
+	r, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent: *h.win, Message: message, Detail: detail,
+		Buttons: []string{ok, "キャンセル"}, CancelButton: 1,
+	})
+	return err == nil && r.Button == 0
+}
+
 func (h host) OpenProject(path string) { openProject(path) }
 func (h host) NewProject()             { newProject() }
 
@@ -103,6 +121,17 @@ func show(st *editor.Store) {
 	var win *mygo.Window
 	self, _ := os.Executable()
 	o := studio.Options{Host: host{&win}, ExportCommand: []string{self}}
+	// 録音と書き起こしは macOS の部品（internal/macav）。無い OS では ErrUnsupported で、操作を出さない。
+	if rc, err := macav.NewRecorder(); err == nil {
+		o.Recorder = rc
+	} else if !errors.Is(err, errors.ErrUnsupported) {
+		log.Println("録音:", err)
+	}
+	if tr, err := macav.NewTranscriber(); err == nil {
+		o.Transcriber = tr
+	} else if !errors.Is(err, errors.ErrUnsupported) {
+		log.Println("書き起こし:", err)
+	}
 	// NANOVID_DEBUG_STILL にディレクトリを渡すと、止まっているときの絵を PNG で書く（確かめる用）。
 	if dir := os.Getenv("NANOVID_DEBUG_STILL"); dir != "" {
 		o.Preview.StillHook = func(frame int, img *image.RGBA) {

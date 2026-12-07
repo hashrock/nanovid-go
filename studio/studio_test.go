@@ -33,6 +33,12 @@ func TestMain(m *testing.M) {
 
 func sampleStudio(t *testing.T) (*Studio, *ui.Tester) {
 	t.Helper()
+	return sampleStudioWith(t, nil)
+}
+
+// sampleStudioWith は opt で設定を足したスタジオ（録音・書き起こしの偽物など）。
+func sampleStudioWith(t *testing.T, opt func(*Options)) (*Studio, *ui.Tester) {
+	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg が無い")
 	}
@@ -44,7 +50,11 @@ func sampleStudio(t *testing.T) (*Studio, *ui.Tester) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := New(editor.New(p, base, path), Options{Mute: true, PreviewWidth: 480, RebuildDelay: time.Millisecond, ExportCommand: []string{cli}, Preview: preview.Options{NoStill: true}})
+	o := Options{Mute: true, PreviewWidth: 480, RebuildDelay: time.Millisecond, ExportCommand: []string{cli}, Preview: preview.Options{NoStill: true}}
+	if opt != nil {
+		opt(&o)
+	}
+	st := New(editor.New(p, base, path), o)
 	tt := ui.NewTester(st.View, 1440, 900)
 	waitPreview(t, st, tt)
 	return st, tt

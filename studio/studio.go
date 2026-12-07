@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hashrock/nanovid-go/editor"
+	"github.com/hashrock/nanovid-go/internal/macav"
 	"github.com/hashrock/nanovid-go/model"
 	"github.com/hashrock/nanovid-go/preview"
 	"github.com/hashrock/nanovid-go/render"
@@ -24,6 +25,10 @@ type Options struct {
 	Mute bool
 	// Preview はプレビューの作り方（幅・音の有無は上の欄が優先）。
 	Preview preview.Options
+	// Recorder はマイクの録音。nil なら録音の操作を出さない（macOS 以外など）。
+	Recorder macav.Recorder
+	// Transcriber は端末内の書き起こし。nil なら字幕の自動生成を出さない（macOS 26 より前など）。
+	Transcriber macav.Transcriber
 	// PreviewWidth はプレビューを描く幅（0 なら 960）。
 	PreviewWidth int
 	// RebuildDelay はプロジェクトが変わってからプレビューを作り直すまで（0 なら 150ms）。
@@ -39,6 +44,10 @@ type Options struct {
 type Host interface {
 	OpenFiles(title string, exts []string, multiple bool) []string
 	SaveFile(title, name string, exts []string) string
+	// ChooseFolder はフォルダを選んでもらう。やめたら ""。
+	ChooseFolder(title string) string
+	// Confirm は message を出して、ok のボタンかキャンセルかを尋ねる。
+	Confirm(message, detail, ok string) bool
 	OpenProject(path string)
 	NewProject()
 }
@@ -71,6 +80,8 @@ type Studio struct {
 	scrollX    *ui.Signal[float64] // 左端の秒
 	lanesWidth float32             // 最後に描いた幅
 	bottomTab  *ui.Signal[int]     // 下段: 0 タイムライン、1 字幕
+	rec        *recorder           // マイクの録音
+	locale     *ui.Signal[string]  // 字幕の自動生成の言語
 
 	templates *templateEditor
 
@@ -97,6 +108,8 @@ func New(st *editor.Store, o Options) *Studio {
 		zoom:       ui.NewSignal(80.0),
 		scrollX:    ui.NewSignal(0.0),
 		bottomTab:  ui.NewSignal(0),
+		rec:        newRecorder(),
+		locale:     ui.NewSignal("ja-JP"),
 	}
 }
 
@@ -118,6 +131,10 @@ func (st *Studio) bump() { st.rev.Set(st.rev.Peek() + 1) }
 
 // Close はプレビューと作業を止める。
 func (st *Studio) Close() {
+	if st.rec.on.Peek() && st.rec.r != nil {
+		st.rec.r.Close() // 録ったところまではファイルに残る
+		st.rec.on.Set(false)
+	}
 	if st.cancelBuild != nil {
 		st.cancelBuild()
 	}

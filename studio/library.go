@@ -54,6 +54,10 @@ func (st *Studio) assetList() {
 									st.St.AppendAtEnd([]model.Asset{*a})
 								}
 							})
+							if st.St.IsRecording(a) {
+								ui.Button("書き出す…").Tooltip("録音の WAV をプロジェクトの外へ写す").Style(s.FontSize(11), s.Padding(2, 6)).
+									OnClick(func() { st.exportRecordingsDialog([]string{id}) })
+							}
 						}).Drag(assetDrag{ID: id}).Label(a.DisplayName)
 					}
 				})
