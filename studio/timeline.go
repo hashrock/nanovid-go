@@ -119,7 +119,7 @@ func (st *Studio) trackHeaders() {
 						m.Item("下へ").OnClick(func() { st.moveLane(id, 1) })
 						m.Separator()
 						m.Item("トラックを消す").Danger().OnClick(func() { st.St.RemoveTrack(id) })
-					}).Label(t.Name + " のメニュー").Style(s.FontSize(10), s.Padding(1, 4))
+					}).Label(t.Name+" のメニュー").Style(s.FontSize(10), s.Padding(1, 4))
 				})
 			}
 		})

@@ -26,8 +26,8 @@ import (
 	mrender "github.com/egoist/mygo/plugins/render"
 
 	"github.com/hashrock/nanovid-go/internal/check"
-	"github.com/hashrock/nanovid-go/internal/sample"
 	"github.com/hashrock/nanovid-go/internal/exportjob"
+	"github.com/hashrock/nanovid-go/internal/sample"
 	"github.com/hashrock/nanovid-go/model"
 	"github.com/hashrock/nanovid-go/render"
 )

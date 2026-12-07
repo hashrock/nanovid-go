@@ -360,8 +360,8 @@ func (st *Studio) projectInspector() {
 	ui.Button("クリップに合わせる").OnClick(S.ResetOutputRange)
 
 	label("使い方")
-	ui.Text("クリックで選ぶ・Shift で足す・何もない所をドラッグで囲む。端をドラッグで長さ、真ん中で移動（上下でトラックを移る）。\n"+
-		"S 分割、D 複製、Delete 削除、⌥⌘Delete 詰めて削除、Q / W 範囲を抜いて詰める、Space 再生、← → コマ送り、J / L 1 秒、⌘Z 取り消し。\n"+
+	ui.Text("クリックで選ぶ・Shift で足す・何もない所をドラッグで囲む。端をドラッグで長さ、真ん中で移動（上下でトラックを移る）。\n" +
+		"S 分割、D 複製、Delete 削除、⌥⌘Delete 詰めて削除、Q / W 範囲を抜いて詰める、Space 再生、← → コマ送り、J / L 1 秒、⌘Z 取り消し。\n" +
 		"タイムラインは横スクロールで移動、⌘ を押しながらで拡大。").Style(muted)
 }
 
