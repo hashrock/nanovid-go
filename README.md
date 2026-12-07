@@ -30,8 +30,10 @@ Swift 版は `AVMutableComposition` とカスタムコンポジタ（Core Image�
 - テキストはテンプレートを `ShapeRichTextWith` で組み、`Painter` で板と文字（縁取り・影）を描く。
   組み版はクリップごとに一度だけ。背景板が文字の実測範囲に追従する（`fitToNodeID`）のも Swift 版と同じ
 - 配置（`MediaRect` / `OverlayRect`）は model に置き、描画と検査の説明（`Describe`）が同じ式を使う
-- 音は素材の音を `Frame.Audio` で、クリップの区間・素材の開始位置・フェード込みの音量で鳴らす。
-  映像トラックに置いたクリップの音も鳴らす（Swift 版と同じ）
+- 音は素材の音を `Frame.Audio` で、クリップの区間・フェード込みの音量で鳴らす。
+  映像トラックに置いたクリップの音も鳴らす（Swift 版と同じ）。
+  `render.OpenSound` は素材を丸ごと展開するので使わず、素材のデコーダを鳴り始めまで飛ばし、
+  鳴る長さで止めてから `render.NewSound` に渡す。展開するのはクリップが鳴る長さぶんだけ
 - 描いた絵は GPU（Metal / Direct3D / Vulkan）で、符号化は OS のエンコーダ。CPU でも描ける
 
 時刻はモデルでは秒（Swift 版と同じ）、計画からはコマ番号で扱う。編集でコマ境界に寄せてあるので丸めるだけでよい。
@@ -48,8 +50,14 @@ bin/nanovid frames /tmp/s/sample.nanovid --at 1.5,3 --renderer both          # G
 bin/nanovid export /tmp/s/sample.nanovid -o /tmp/s/out.mp4
 bin/nanovid verify /tmp/s/sample.nanovid --out /tmp/s/verify                 # 書き出した動画を読み戻して 1 コマ描画と比べる
 
-go test ./...
+go test ./...          # 書き出しのメモリ上限の試験も含む（-short で飛ばす）
 ```
+
+### 方針を試験で守る
+
+- 非破壊・中間ファイルなし: 素材は読むだけ。書き出し以外は何も書かない
+- 省メモリ: `cmd/nanovid/memory_test.go` が、30 分の音の 6 秒だけを使う書き出しを別プロセスで走らせ、
+  最大メモリが 320MB 以下かを見る（いまは約 135MB。素材を丸ごと展開すると約 990MB になり落ちる）
 
 `frames` の report.json には、各コマに描いたレイヤー（不透明度・置き場所・映像なら素材の時刻）が入る。
 `verify` は最初・区間ごとの真ん中・最後のコマを、書き出した動画から読み戻して比べる。
@@ -62,6 +70,8 @@ go test ./...
 
 - 行送りは近似（CoreText の「書体の高さ＋lineSpacing」を、MyGo の「文字の大きさの倍数」1.2＋lineSpacing で置き換え）
 - フォントの太さは NSFont.Weight（-1…1）を CSS の 100…900 に丸めている
-- 素材の音は書き出しのときメモリに全部展開する（`render.OpenSound`）。長い素材では重い
+- 音はクリップが鳴る長さぶんをメモリに展開する。素材全体よりはずっと小さいが、長いクリップ
+  （1 時間の収録をそのまま置くなど）ではそのぶん要る（48kHz ステレオで 1 時間 約 1.4GB）。
+  MyGo の書き出しが流し込みの音を受け取れるようになれば、そちらへ移す
 - 編集 UI（プレビュー・タイムライン・インスペクタ）、無音カット、字幕の自動生成、録音、MCP はまだ
   - プレビューは同じ Composition を `render.NewPlayer` で流せるはず

@@ -11,10 +11,12 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	_ "github.com/egoist/mygo/audio/aac"
 	_ "github.com/egoist/mygo/audio/mp3"
 	_ "github.com/egoist/mygo/audio/mp4"
@@ -36,6 +38,7 @@ type Renderer struct {
 	// ここは New のあとは読むだけにする。
 	videos map[string]videoInfo
 	images map[string]*ui.Bitmap
+	// sounds は音のクリップ ID ごとの、書き出す範囲で鳴る部分だけを展開した音。
 	sounds map[string]*mrender.Sound
 	texts  map[string]*textLayer // クリップ ID ごと
 
@@ -88,7 +91,7 @@ func New(p model.Project, base string) (*Renderer, error) {
 		}
 	}
 	for _, snd := range pl.Sounds {
-		if err := r.openSound(snd.Asset, bad); err != nil {
+		if err := r.openSound(snd, bad); err != nil {
 			problem(snd.Clip, err.Error())
 		}
 	}
@@ -135,20 +138,101 @@ func (r *Renderer) openImage(a *model.Asset, bad map[string]string) error {
 	return errors.New(bad["i"+a.ID])
 }
 
-func (r *Renderer) openSound(a *model.Asset, bad map[string]string) error {
-	if _, ok := r.sounds[a.ID]; ok {
-		return nil
-	}
+// openSound は音のクリップのうち、書き出す範囲で鳴る部分だけを読んで展開する。
+//
+// render.OpenSound は素材を丸ごと 48kHz ステレオの float に展開するので、
+// 1 時間の収録を 6 秒使うだけでも 1.4GB 要る。ここでは素材のデコーダを
+// 鳴り始めまで飛ばし、鳴る長さで止めてから render.NewSound に渡す。
+// 展開するのはクリップが鳴る長さぶんだけになる（同じ素材を何本置いても、そのぶんずつ）。
+func (r *Renderer) openSound(snd timeline.Sound, bad map[string]string) error {
+	a := snd.Asset
 	if why, ok := bad["s"+a.ID]; ok {
 		return errors.New(why)
 	}
-	snd, err := mrender.OpenSound(a.Resolve(r.base))
+	pl := r.Plan
+	from := max(0, snd.Start-pl.First)
+	to := min(pl.Frames, snd.End-pl.First)
+	if to <= from {
+		return nil // 書き出す範囲で鳴らない
+	}
+	// 頭が範囲の前から始まるクリップは、そのぶん素材の先から鳴らす。
+	start := snd.Clip.Content.Media.SourceStart + pl.Canvas.FrameTime(pl.First+from-snd.Start)
+	length := pl.Canvas.FrameTime(to - from)
+
+	sound, err := openSoundRange(a.Resolve(r.base), start, length)
 	if err != nil {
 		bad["s"+a.ID] = fmt.Sprintf("音が読めない %s: %v", a.DisplayName, err)
 		return errors.New(bad["s"+a.ID])
 	}
-	r.sounds[a.ID] = snd
+	r.sounds[snd.Clip.ID] = sound
 	return nil
+}
+
+// openSoundRange は path の音の start 秒から length 秒ぶんだけを展開する。
+func openSoundRange(path string, start, length float64) (*mrender.Sound, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	d, _, err := audio.NewDecoder(f)
+	if err != nil {
+		return nil, err
+	}
+	rate := float64(d.SampleRate())
+	first := int64(start*rate + 0.5)
+	frames := int64(length*rate + 0.5)
+	if n := d.Len(); n >= 0 {
+		frames = max(0, min(frames, n-first))
+	}
+	if frames == 0 {
+		// 素材が鳴り始めより短い。無音にしておく。
+		return mrender.SoundOf(d.SampleRate(), 1, make([]float32, 1)), nil
+	}
+	w := &window{d: d, first: first, total: frames}
+	if err := w.SetPosition(0); err != nil {
+		return nil, fmt.Errorf("%.3f 秒へ飛べない: %w", start, err)
+	}
+	return mrender.NewSound(w)
+}
+
+// window はデコーダの [first, first+total) フレームだけを見せる。
+type window struct {
+	d            audio.Decoder
+	first, total int64
+	left         int64
+}
+
+func (w *window) SampleRate() int { return w.d.SampleRate() }
+func (w *window) Channels() int   { return w.d.Channels() }
+func (w *window) Len() int64      { return w.total }
+
+func (w *window) SetPosition(frame int64) error {
+	frame = max(0, min(frame, w.total))
+	if err := w.d.SetPosition(w.first + frame); err != nil {
+		return err
+	}
+	w.left = w.total - frame
+	return nil
+}
+
+func (w *window) Read(buf []float32) (int, error) {
+	if w.left <= 0 {
+		return 0, io.EOF
+	}
+	ch := w.d.Channels()
+	if limit := w.left * int64(ch); int64(len(buf)) > limit {
+		buf = buf[:limit]
+	}
+	n, err := w.d.Read(buf)
+	w.left -= int64(n / ch)
+	if err == io.EOF && n > 0 {
+		err = nil // 次の Read で EOF を返す
+		if w.left > 0 {
+			w.left = 0 // 素材が Len より短かった
+		}
+	}
+	return n, err
 }
 
 // MARK: - Composition
@@ -192,17 +276,14 @@ func (r *Renderer) view(f mrender.Frame) {
 	for _, snd := range pl.Sounds {
 		from := max(0, snd.Start-pl.First)
 		to := min(pl.Frames, snd.End-pl.First)
-		sound, ok := r.sounds[snd.Asset.ID]
+		sound, ok := r.sounds[snd.Clip.ID]
 		if to <= from || !ok {
 			continue
 		}
 		snd := snd
 		f.Sequence(from, to-from, func(g mrender.Frame) {
-			// 頭が範囲の前から始まるクリップは、そのぶん素材の先から鳴らす。
-			lead := pl.Canvas.FrameTime(pl.First + from - snd.Start)
-			start := snd.Clip.Content.Media.SourceStart + lead
+			// sound は鳴り始めから切り出してあるので、頭から鳴らす。
 			g.Audio(sound, mrender.AudioOptions{
-				Start: seconds(start),
 				VolumeFunc: func() float64 {
 					t := pl.Canvas.FrameTime(pl.First) + f.Exact()/float64(pl.Canvas.FPS)
 					return snd.Clip.EffectiveVolume(t)
