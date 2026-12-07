@@ -223,7 +223,7 @@ func (st *Studio) rebuild() {
 				st.previewErr.Set(err.Error())
 				return
 			}
-			p.Seek(p.FrameOf(st.St.Playhead))
+			p.SeekNow(p.FrameOf(st.St.Playhead))
 			if old != nil {
 				old.Close()
 			}

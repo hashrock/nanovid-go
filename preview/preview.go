@@ -50,9 +50,17 @@ type Preview struct {
 	// シークすると、組み立てに使うシグナルの更新がその処理の終わりまで遅れ、
 	// 何も載っていないコマを描いてしまう（beta.2）。そこで止まっているときの絵は
 	// 別のゴルーチンで描き（組み立ては処理の外の、画面のスレッドで行われる）、上に重ねる。
-	still   *ui.Signal[*ui.Bitmap]
-	stillAt int
-	stillN  int // 頼んだ回数（古い結果を捨てる）
+	still     *ui.Signal[*ui.Bitmap]
+	stillAt   int
+	stillWant int  // 次に描きたいコマ
+	stillBusy bool // 描いている最中（一度に 1 枚だけ描き、終わったら最新の stillWant を描く）
+	closed    bool
+
+	// playerAt はプレイヤーを最後にシークしたコマ。-1 ならずれている。
+	// プレイヤーのシークは画面のスレッドで素材を読み直す（数十〜百 ms）ので、
+	// 止まっている間のシーク（スクラブ）では動かさず、絵は still に任せる。
+	// 再生を始めるときに合わせる。
+	playerAt int
 	ctx     *ui.Context
 	comp    mrender.Composition
 	o       Options
@@ -70,7 +78,7 @@ func New(r *render.Renderer, o Options) (*Preview, error) {
 	}
 	player.Pause()
 	p := &Preview{R: r, Player: player, fps: float64(r.Plan.Canvas.FPS), shown: ui.NewSignal(0),
-		still: ui.NewSignal[*ui.Bitmap](nil), stillAt: -1, comp: comp, o: o}
+		still: ui.NewSignal[*ui.Bitmap](nil), stillAt: -1, stillWant: -1, comp: comp, o: o}
 	if !o.Mute {
 		p.sound = audio.NewPlayer(r.NewMixer())
 	}
@@ -79,7 +87,7 @@ func New(r *render.Renderer, o Options) (*Preview, error) {
 
 // Close は再生を止め、開いている素材を閉じる。
 func (p *Preview) Close() {
-	p.stillN++ // 描きかけの絵は捨てる
+	p.closed = true // 描きかけの絵は捨てる
 	p.Player.Close()
 	if p.sound != nil {
 		p.sound.Close()
@@ -110,40 +118,72 @@ func (p *Preview) Current() int {
 func (p *Preview) Seek(frame int) {
 	frame = max(0, min(p.Frames()-1, frame))
 	p.shown.Set(frame)
-	p.Player.Seek(p.timeOf(frame))
-	if p.sound != nil {
-		p.sound.Seek(p.timeOf(frame))
+	if p.Player.Playing() || p.o.NoStill {
+		p.seekPlayer(frame)
+		return
 	}
+	p.playerAt = -1
+	p.requestStill(frame)
+}
+
+// SeekNow は Seek と同じだが、止まっていてもプレイヤーをすぐ合わせる。
+// 作り直したばかりのプレビューに使う（絵が届くまで頭のコマが見えないように）。
+func (p *Preview) SeekNow(frame int) {
+	frame = max(0, min(p.Frames()-1, frame))
+	p.shown.Set(frame)
+	p.seekPlayer(frame)
 	if !p.Player.Playing() {
 		p.requestStill(frame)
 	}
 }
 
+// seekPlayer はプレイヤー（と音）を frame へ。
+func (p *Preview) seekPlayer(frame int) {
+	p.Player.Seek(p.timeOf(frame))
+	if p.sound != nil {
+		p.sound.Seek(p.timeOf(frame))
+	}
+	p.playerAt = frame
+}
+
 // requestStill は止まっているときの絵を描く（別のゴルーチンで。できたら重ねる）。
+// 描いている最中に頼まれたら、終わってから一番新しく頼まれたコマを描く。
 func (p *Preview) requestStill(frame int) {
-	if p.o.NoStill || p.stillAt == frame && p.still.Peek() != nil {
+	if p.o.NoStill {
 		return
 	}
-	p.stillN++
-	n := p.stillN
-	c := p.ctx
-	if c == nil {
-		return // 画面に載ってから（Attach）描く
+	p.stillWant = frame
+	if !p.stillBusy && p.ctx != nil { // 画面に載る前なら、載ってから（Attach）描く
+		p.drawStill()
 	}
-	comp := p.comp
+}
+
+func (p *Preview) drawStill() {
+	frame := p.stillWant
+	if p.closed || frame < 0 || p.stillAt == frame && p.still.Peek() != nil {
+		return
+	}
+	p.stillBusy = true
+	c, comp := p.ctx, p.comp
 	go func() {
 		img, err := mrender.Still(comp, frame, mrender.Options{Workers: 1})
 		if err != nil {
 			log.Printf("プレビュー: %d コマ目を描けない: %v", frame, err)
 		}
 		c.Post(func() {
-			if n != p.stillN || err != nil {
+			p.stillBusy = false
+			if p.closed {
 				return
 			}
-			p.stillAt = frame
-			p.still.Set(ui.NewBitmap(img))
-			if p.o.StillHook != nil {
-				p.o.StillHook(frame, img)
+			if err == nil {
+				p.stillAt = frame
+				p.still.Set(ui.NewBitmap(img))
+				if p.o.StillHook != nil {
+					p.o.StillHook(frame, img)
+				}
+			}
+			if p.stillWant != frame && !p.Player.Playing() {
+				p.drawStill()
 			}
 		})
 	}()
@@ -167,8 +207,13 @@ func (p *Preview) Toggle() {
 		p.Pause()
 		return
 	}
-	if ui.Untrack(p.Current) >= p.Frames()-1 {
-		p.Seek(0)
+	f := ui.Untrack(p.Current)
+	if f >= p.Frames()-1 {
+		f = 0
+		p.shown.Set(0)
+	}
+	if f != p.playerAt {
+		p.seekPlayer(f)
 	}
 	p.Player.Play()
 }
@@ -181,6 +226,7 @@ func (p *Preview) Pause() {
 	p.Player.Pause()
 	f := p.FrameAt(p.Player.Position())
 	p.shown.Set(f)
+	p.playerAt = f
 	p.requestStill(f)
 }
 
@@ -255,7 +301,7 @@ func (p *Preview) VideoView() {
 	ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(s.Hex("#000000")), s.Padding(8)).Children(func() {
 		v := ui.Video(p.Player).Fit(ui.Contain).Label("プレビュー").Style(s.Width(s.Fill), s.Height(s.Fill))
 		v.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			if bm := p.still.Peek(); bm != nil && !p.Player.Playing() && p.stillAt == p.shown.Peek() {
+			if bm := p.still.Peek(); bm != nil && !p.Player.Playing() && (p.stillAt == p.shown.Peek() || p.playerAt != p.shown.Peek()) {
 				pt.Image(bm, r, ui.Contain)
 			}
 		})
