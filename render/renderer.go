@@ -12,6 +12,8 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"io/fs"
+	"math"
 	"os"
 	"sync"
 	"time"
@@ -108,7 +110,7 @@ func (r *Renderer) openVideo(a *model.Asset, bad map[string]string) error {
 	path := a.Resolve(r.base)
 	rd, err := video.NewReader(path, video.ReaderOptions{})
 	if err != nil {
-		bad["v"+a.ID] = fmt.Sprintf("映像が読めない %s: %v", a.DisplayName, err)
+		bad["v"+a.ID] = unreadable("映像", a, r.base, err)
 		return errors.New(bad["v"+a.ID])
 	}
 	w, h := rd.Size()
@@ -134,7 +136,7 @@ func (r *Renderer) openImage(a *model.Asset, bad map[string]string) error {
 			return nil
 		}
 	}
-	bad["i"+a.ID] = fmt.Sprintf("画像が読めない %s: %v", a.DisplayName, err)
+	bad["i"+a.ID] = unreadable("画像", a, r.base, err)
 	return errors.New(bad["i"+a.ID])
 }
 
@@ -161,7 +163,7 @@ func (r *Renderer) openSound(snd timeline.Sound, bad map[string]string) error {
 
 	sound, err := openSoundRange(a.Resolve(r.base), start, length)
 	if err != nil {
-		bad["s"+a.ID] = fmt.Sprintf("音が読めない %s: %v", a.DisplayName, err)
+		bad["s"+a.ID] = unreadable("音", a, r.base, err)
 		return errors.New(bad["s"+a.ID])
 	}
 	r.sounds[snd.Clip.ID] = sound
@@ -235,21 +237,46 @@ func (w *window) Read(buf []float32) (int, error) {
 	return n, err
 }
 
+// unreadable は素材が読めない理由。ファイルが無いときはそれだけを短く言う
+// （画面に出すので、OS のエラーのパスまでは要らない）。
+func unreadable(what string, a *model.Asset, base string, err error) string {
+	if _, serr := os.Stat(a.Resolve(base)); errors.Is(serr, fs.ErrNotExist) {
+		return fmt.Sprintf("素材のファイルが無い: %s", a.Path)
+	}
+	return fmt.Sprintf("%sが読めない %s: %v", what, a.DisplayName, err)
+}
+
 // MARK: - Composition
 
-// Composition は計画を MyGo の Composition にしたもの。
+// Composition は計画を MyGo の Composition にしたもの。書き出しと検査はこれを使う。
 // Scale は 1 で、ビューの 1 DIP がキャンバスの 1 px になる。
-func (r *Renderer) Composition() mrender.Composition {
+func (r *Renderer) Composition() mrender.Composition { return r.composition(1) }
+
+// PreviewComposition はプレビュー用の、幅を width px に縮めた Composition。
+// 組み立ては書き出しと同じで、Scale（1 DIP が何 px か）で縮めるだけなので、置き場所は変わらない。
+// 素材の映像も縮めて読む（デコーダが縮められるところでは縮めながら読む）。
+// width がキャンバスの幅以上なら Composition と同じ。
+func (r *Renderer) PreviewComposition(width int) mrender.Composition {
+	if width <= 0 || width >= r.Plan.Canvas.Width {
+		return r.composition(1)
+	}
+	return r.composition(float64(width) / float64(r.Plan.Canvas.Width))
+}
+
+func (r *Renderer) composition(scale float64) mrender.Composition {
 	c := r.Plan.Canvas
-	bg := c.BackgroundColor
 	return mrender.Composition{
-		Width: c.Width, Height: c.Height, FPS: float64(c.FPS), Frames: r.Plan.Frames, Scale: 1,
-		Background: color(bg, 1),
-		View:       r.view,
+		Width:      int(math.Round(float64(c.Width) * scale)),
+		Height:     int(math.Round(float64(c.Height) * scale)),
+		FPS:        float64(c.FPS),
+		Frames:     r.Plan.Frames,
+		Scale:      float32(scale),
+		Background: color(c.BackgroundColor, 1),
+		View:       func(f mrender.Frame) { r.view(f, scale) },
 	}
 }
 
-func (r *Renderer) view(f mrender.Frame) {
+func (r *Renderer) view(f mrender.Frame, scale float64) {
 	pl := r.Plan
 	for _, l := range pl.Layers {
 		from := max(0, l.Start-pl.First)
@@ -261,7 +288,7 @@ func (r *Renderer) view(f mrender.Frame) {
 		switch l.Kind {
 		case timeline.KindVideo:
 			if v, ok := r.videos[l.Asset.ID]; ok {
-				f.Sequence(from, to-from, func(mrender.Frame) { r.videoLayer(f, l, v) })
+				f.Sequence(from, to-from, func(mrender.Frame) { r.videoLayer(f, l, v, scale) })
 			}
 		case timeline.KindImage:
 			if b, ok := r.images[l.Asset.ID]; ok {
@@ -306,7 +333,7 @@ func mediaMatrix(rect model.Rect, rotation float64) (ui.Matrix, bool) {
 	if rotation == 0 {
 		return ui.Matrix{}, false
 	}
-	return ui.Rotation(float32(-rotation*180/3.141592653589793)).Around(float32(rect.MidX()), float32(rect.MidY())), true
+	return ui.Rotation(float32(-rotation*180/math.Pi)).Around(float32(rect.MidX()), float32(rect.MidY())), true
 }
 
 func (r *Renderer) imageLayer(f mrender.Frame, l timeline.Layer, b *ui.Bitmap) {
@@ -328,9 +355,13 @@ func (r *Renderer) imageLayer(f mrender.Frame, l timeline.Layer, b *ui.Bitmap) {
 // 読むのを Draw でするのは、Draw がワーカー（プレビューではプレイヤー）の
 // ゴルーチンで走り、メインスレッドを塞がないから。また render.Video は音を混ぜる
 // ためにコマを一度描かずに進めるが、そのとき映像を読まずに済む。
-func (r *Renderer) videoLayer(f mrender.Frame, l timeline.Layer, v videoInfo) {
+func (r *Renderer) videoLayer(f mrender.Frame, l timeline.Layer, v videoInfo, scale float64) {
 	rect := model.MediaRect(model.Size{W: float64(v.w), H: float64(v.h)}, l.Clip.Transform, r.Plan.Canvas.Size())
 	src := &videoSource{path: v.path, w: v.w, h: v.h}
+	if scale < 1 {
+		// 置く矩形の幅（キャンバスでの px に縮めた分）より細かくは要らない。
+		src.opts.MaxWidth = max(16, int(math.Ceil(rect.W*scale)))
+	}
 	ui.OnCleanup(src.close)
 
 	var el ui.Element
@@ -353,6 +384,7 @@ func (r *Renderer) videoLayer(f mrender.Frame, l timeline.Layer, v videoInfo) {
 type videoSource struct {
 	path string
 	w, h int
+	opts video.ReaderOptions
 
 	mu     sync.Mutex
 	reader *video.Reader
@@ -370,7 +402,7 @@ func (v *videoSource) at(t float64) *ui.Bitmap {
 		return nil
 	}
 	if v.reader == nil {
-		v.reader, v.err = video.NewReader(v.path, video.ReaderOptions{})
+		v.reader, v.err = video.NewReader(v.path, v.opts)
 		if v.err != nil {
 			return nil
 		}
@@ -416,7 +448,7 @@ func overlayMatrix(t model.Transform, canvas model.Size) ui.Matrix {
 	cx, cy := float32(canvas.W/2), float32(canvas.H/2)
 	return ui.Translation(-cx, -cy).
 		Then(ui.Scaling(float32(t.Scale), float32(t.Scale))).
-		Then(ui.Rotation(float32(-t.Rotation * 180 / 3.141592653589793))).
+		Then(ui.Rotation(float32(-t.Rotation * 180 / math.Pi))).
 		Then(ui.Translation(cx+float32(t.Position.X*canvas.W), cy+float32(t.Position.Y*canvas.H)))
 }
 

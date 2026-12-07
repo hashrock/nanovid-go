@@ -12,6 +12,8 @@
 model/      編集内容（Project・Clip・Track・テンプレート）。Swift 版と同じ JSON。描画にも OS にも触らない
 timeline/   プロジェクト → 「どのコマに何が見え、何が鳴るか」（Plan）。純粋な計算
 render/     Plan → MyGo の render.Composition（絵と音）。書き出し・1 コマ描画・プレビューが同じ経路を通る
+preview/    再生して見る画面（MyGo のネイティブ UI）
+cmd/nanovid-app  アプリ（いまはプレビューだけ）
 internal/check   描いた絵の比較と、書き出しの往復検査（CLI と go test の両方から使う）
 internal/sample  検査用のプロジェクトと素材を作る（素材は ffmpeg で作る）
 cmd/nanovid      検査用 CLI
@@ -37,6 +39,21 @@ Swift 版は `AVMutableComposition` とカスタムコンポジタ（Core Image�
 - 描いた絵は GPU（Metal / Direct3D / Vulkan）で、符号化は OS のエンコーダ。CPU でも描ける
 
 時刻はモデルでは秒（Swift 版と同じ）、計画からはコマ番号で扱う。編集でコマ境界に寄せてあるので丸めるだけでよい。
+
+## プレビュー
+
+```sh
+go run ./cmd/nanovid-app [プロジェクト.nanovid]     # 引数が無ければ「開く」パネル（⌘O）
+```
+
+- 絵は書き出しと同じ Composition を `render.NewPlayer` で流す。CPU で描くので、幅 960 px に縮めて描く
+  （`PreviewComposition`。置き場所は同じで、1 DIP あたりの px を変えるだけ。素材の映像も縮めて読む）。
+  検査用プロジェクトで 1 コマ 18.7ms（M2 Pro、`go test ./preview -run x -bench PreviewFrame -benchtime 1x`）。
+  原寸（1920）だと 42ms で 30fps に間に合わない
+- 音は `render.Mixer`（audio.Decoder）がタイムラインの音を鳴らす端から混ぜ、`audio.Player` で鳴らす。
+  素材は開いたまま少しずつ読むだけで、展開もキャッシュもしない。絵の位置と 120ms 以上ずれたら合わせ直す
+- 右にいま映っているコマのレイヤー（前面が上、半透明なら不透明度）と、描かない・鳴らさないクリップ
+- 操作: Space 再生／一時停止、← → コマ送り、Shift+← → 1 秒、Home / End
 
 ## 確かめる
 
@@ -73,5 +90,7 @@ go test ./...          # 書き出しのメモリ上限の試験も含む（-sho
 - 音はクリップが鳴る長さぶんをメモリに展開する。素材全体よりはずっと小さいが、長いクリップ
   （1 時間の収録をそのまま置くなど）ではそのぶん要る（48kHz ステレオで 1 時間 約 1.4GB）。
   MyGo の書き出しが流し込みの音を受け取れるようになれば、そちらへ移す
-- 編集 UI（プレビュー・タイムライン・インスペクタ）、無音カット、字幕の自動生成、録音、MCP はまだ
-  - プレビューは同じ Composition を `render.NewPlayer` で流せるはず
+- 編集 UI（タイムライン・インスペクタ）、無音カット、字幕の自動生成、録音、MCP はまだ
+- プレビューでシークすると、MyGo はその前のコマをすべて組み立て直す（描かず、素材も読まない）。
+  長いタイムラインでの重さはまだ測っていない
+- プレビューの音と絵が合っているかは、耳では確かめていない（試験は混ぜた音の位置と音量まで）

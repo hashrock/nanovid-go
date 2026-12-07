@@ -114,3 +114,80 @@ func rmsOf(t *testing.T, path string) func(from, to float64) float64 {
 		return math.Sqrt(sum / float64(hi-lo))
 	}
 }
+
+// プレビューの音（Mixer）は、書き出しと同じ所で同じだけ鳴る。途中へ飛んでも同じ音が出る。
+func TestMixer(t *testing.T) {
+	dir := t.TempDir()
+	wav := filepath.Join(dir, "tone.wav")
+	// 44.1kHz の素材を 48kHz に合わせて混ぜるところも通す。
+	if err := sample.WriteToneWAV(wav, 44100, 30, 10, 11, 440); err != nil {
+		t.Fatal(err)
+	}
+	for _, fade := range []model.Fade{{}, {In: 1}} {
+		t.Run(fmt.Sprintf("フェードイン%g秒", fade.In), func(t *testing.T) {
+			p := model.Starter()
+			p.Canvas = model.Canvas{Width: 320, Height: 180, FPS: 30, BackgroundColor: model.Black}
+			p.OutputRange = &model.OutputRange{Start: 0.5, End: 3}
+			a := model.Asset{ID: model.NewID(), Path: wav, Kind: model.AssetAudio, Duration: 30, HasAudio: true}
+			p.Assets = []model.Asset{a}
+			p.Tracks[2].Clips = []model.Clip{{ID: model.NewID(), Start: 0, Duration: 3, Opacity: 1, Volume: 0.8,
+				Transform: model.Identity, Fade: fade, Content: model.ClipContent{Media: &model.MediaRef{AssetID: a.ID, SourceStart: 9}}}}
+			r, err := render.New(p, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := r.NewMixer()
+			defer m.Close()
+			all := readAll(t, m)
+			if want := int(2.5 * render.MixRate * 2); len(all) != want {
+				t.Fatalf("長さ %d、期待 %d", len(all), want)
+			}
+			level := func(from, to float64) float64 { return rms(all[int(from*render.MixRate)*2 : int(to*render.MixRate)*2]) }
+			// 0.5 振幅の正弦波を 0.8 倍で鳴らすと RMS は 0.5×0.8/√2 ≈ 0.283。
+			if v := level(0.6, 1.4); math.Abs(v-0.283) > 0.01 {
+				t.Errorf("鳴っている所の RMS %.4f", v)
+			}
+			for _, w := range [][2]float64{{0.05, 0.45}, {1.55, 2.45}} {
+				if v := level(w[0], w[1]); v > 1e-4 {
+					t.Errorf("%.2f〜%.2f 秒が無音でない: %.4f", w[0], w[1], v)
+				}
+			}
+			// 途中へ飛んで読んでも、通しで読んだのと同じ。
+			at := int64(0.9 * render.MixRate)
+			if err := m.SetPosition(at); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]float32, 4800)
+			n, _ := m.Read(buf)
+			for k := range n {
+				if d := buf[k] - all[int(at)*2+k]; d > 1e-5 || d < -1e-5 {
+					t.Fatalf("飛んだ先の %d 番目が違う: %v と %v", k, buf[k], all[int(at)*2+k])
+				}
+			}
+		})
+	}
+}
+
+func readAll(t *testing.T, d audio.Decoder) []float32 {
+	t.Helper()
+	var all []float32
+	buf := make([]float32, 4096)
+	for {
+		n, err := d.Read(buf)
+		all = append(all, buf[:n]...)
+		if errors.Is(err, io.EOF) {
+			return all
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func rms(v []float32) float64 {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	return math.Sqrt(sum / float64(max(1, len(v))))
+}
