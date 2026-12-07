@@ -259,3 +259,48 @@ func TestTypingDoesNotTriggerShortcuts(t *testing.T) {
 		t.Errorf("名前が打てていない: %q", S.Project.Name)
 	}
 }
+
+func TestTemplateEditor(t *testing.T) {
+	st, tt := sampleStudio(t)
+	S := st.St
+	tmpl := S.Project.TextTemplates[0]
+	st.templates.Edit(tmpl.ID)
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("レイヤー（上が前面）") {
+		t.Fatalf("ダイアログが開かない: %q", tt.Texts())
+	}
+	if err := tt.Focus("テンプレートの名前"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("2")
+	if out := os.Getenv("NANOVID_SHOT_TEMPLATE"); out != "" {
+		f, _ := os.Create(out)
+		png.Encode(f, tt.Image())
+		f.Close()
+	}
+	if err := tt.Click("＋項目を足す"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("＋図形"); err != nil {
+		t.Fatal(err)
+	}
+	if out := os.Getenv("NANOVID_SHOT_TEMPLATE"); out != "" {
+		f, _ := os.Create(out)
+		png.Encode(f, tt.Image())
+		f.Close()
+	}
+	if S.Project.Template(tmpl.ID).Name != tmpl.Name {
+		t.Error("保存する前にプロジェクトが変わった")
+	}
+	if err := tt.Click("保存"); err != nil {
+		t.Fatal(err)
+	}
+	got := S.Project.Template(tmpl.ID)
+	if got.Name != tmpl.Name+"2" || len(got.Props) != len(tmpl.Props)+1 || len(got.Nodes) != len(tmpl.Nodes)+1 {
+		t.Fatalf("保存されていない: %q props %d nodes %d", got.Name, len(got.Props), len(got.Nodes))
+	}
+	S.Undo()
+	if S.Project.Template(tmpl.ID).Name != tmpl.Name {
+		t.Error("1 回の取り消しで戻らない")
+	}
+}

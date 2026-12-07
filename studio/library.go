@@ -86,6 +86,7 @@ func (st *Studio) templateList() {
 							ui.Text(t.Name).Style(s.Grow(1), s.FontSize(12))
 							ui.Button("置く").Style(s.FontSize(11), s.Padding(2, 6)).OnClick(func() { st.addText(id) })
 							ui.MenuButton("…", func(m *ui.Menu) {
+								m.Item("編集…").OnClick(func() { st.templates.Edit(id) })
 								m.Item("複製").OnClick(func() { st.St.DuplicateTemplate(id) })
 								m.Item("消す").Danger().OnClick(func() { st.St.RemoveTemplate(id) })
 							}).Label(t.Name + " のメニュー")

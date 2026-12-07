@@ -69,6 +69,8 @@ type Studio struct {
 	scrollX    *ui.Signal[float64] // 左端の秒
 	lanesWidth float32             // 最後に描いた幅
 
+	templates *templateEditor
+
 	ctx *ui.Context
 }
 
@@ -261,6 +263,8 @@ func (st *Studio) View() {
 	})
 
 	st.shortcuts()
+	st.templates = st.newTemplateEditor()
+	st.templates.View()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		st.toolbar()
 		ui.Divider()

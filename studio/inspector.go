@@ -205,6 +205,7 @@ func (st *Studio) textFields(cur func() *model.Clip, tmpl model.TextTemplate) {
 		}
 	})
 	row("テンプレート", func() { ui.Select(chosen, names).Label("テンプレート").Style(s.Grow(1)) })
+	ui.Button("テンプレートを編集…").OnClick(func() { st.templates.Edit(tmpl.ID) })
 
 	for _, d := range tmpl.Props {
 		k := d.Key
@@ -248,7 +249,7 @@ func (st *Studio) textFields(cur func() *model.Clip, tmpl model.TextTemplate) {
 			ui.Switch(v, name)
 		case model.PropColor:
 			v := field(st, func() s.Color { return toStyle(get().Color) }, func(x s.Color) { set(model.ColorValue(fromStyle(x))) })
-			ui.ColorPicker(v).Label(name)
+			ui.ColorWell(v).Label(name)
 		case model.PropPoint:
 			x := field(st, func() float64 { return get().Point.X }, func(n float64) {
 				p := get().Point
