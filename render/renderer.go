@@ -1,0 +1,366 @@
+// Package render は計画（timeline.Plan）を MyGo の render プラグインで絵と音にする。
+//
+// 1 コマは ui のビューで、クリップ 1 本が 1 レイヤーになる。書き出し・1 コマの
+// 描画（検査）・プレビューのどれも同じ Composition を通るので、見た目が食い違わない。
+package render
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"os"
+	"sync"
+	"time"
+
+	_ "github.com/egoist/mygo/audio/aac"
+	_ "github.com/egoist/mygo/audio/mp3"
+	_ "github.com/egoist/mygo/audio/mp4"
+	mrender "github.com/egoist/mygo/plugins/render"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
+
+	"github.com/hashrock/nanovid-go/model"
+	"github.com/hashrock/nanovid-go/timeline"
+)
+
+// Renderer は 1 つのプロジェクトを描く。素材は New で確かめて読み込んでおく。
+type Renderer struct {
+	Plan *timeline.Plan
+	base string
+
+	// 素材 ID ごとの、描くのに要るもの。View は複数のワーカーから同時に走るので、
+	// ここは New のあとは読むだけにする。
+	videos map[string]videoInfo
+	images map[string]*ui.Bitmap
+	sounds map[string]*mrender.Sound
+	texts  map[string]*textLayer // クリップ ID ごと
+
+	// Problems は描けない・鳴らせない素材とその理由。描くときは飛ばす。
+	Problems []timeline.Skipped
+}
+
+type videoInfo struct {
+	path string
+	w, h int
+}
+
+// New は計画を立て、素材を開いて確かめる。開けない素材のクリップは Problems に入れて飛ばす。
+func New(p model.Project, base string) (*Renderer, error) {
+	pl := timeline.Build(p)
+	if pl.Frames == 0 {
+		return nil, errors.New("書き出す範囲が空（クリップが無いか、範囲が 1 コマに満たない）")
+	}
+	r := &Renderer{
+		Plan:   pl,
+		base:   base,
+		videos: map[string]videoInfo{},
+		images: map[string]*ui.Bitmap{},
+		sounds: map[string]*mrender.Sound{},
+		texts:  map[string]*textLayer{},
+	}
+	bad := map[string]string{}
+	problem := func(c model.Clip, reason string) {
+		r.Problems = append(r.Problems, timeline.Skipped{ClipID: c.ID, Name: c.Name, Reason: reason})
+	}
+	canvas := pl.Canvas.Size()
+
+	for _, l := range pl.Layers {
+		switch l.Kind {
+		case timeline.KindVideo:
+			if err := r.openVideo(l.Asset, bad); err != nil {
+				problem(l.Clip, err.Error())
+			}
+		case timeline.KindImage:
+			if err := r.openImage(l.Asset, bad); err != nil {
+				problem(l.Clip, err.Error())
+			}
+		case timeline.KindText:
+			t := newTextLayer(*l.Template, l.Clip.Content.Text.ResolvedProps(*l.Template), canvas)
+			if t == nil {
+				problem(l.Clip, "描くものが無い（文字が空か、ノードが全部非表示）")
+				continue
+			}
+			r.texts[l.Clip.ID] = t
+		}
+	}
+	for _, snd := range pl.Sounds {
+		if err := r.openSound(snd.Asset, bad); err != nil {
+			problem(snd.Clip, err.Error())
+		}
+	}
+	return r, nil
+}
+
+func (r *Renderer) openVideo(a *model.Asset, bad map[string]string) error {
+	if _, ok := r.videos[a.ID]; ok {
+		return nil
+	}
+	if why, ok := bad["v"+a.ID]; ok {
+		return errors.New(why)
+	}
+	path := a.Resolve(r.base)
+	rd, err := video.NewReader(path, video.ReaderOptions{})
+	if err != nil {
+		bad["v"+a.ID] = fmt.Sprintf("映像が読めない %s: %v", a.DisplayName, err)
+		return errors.New(bad["v"+a.ID])
+	}
+	w, h := rd.Size()
+	rd.Close()
+	r.videos[a.ID] = videoInfo{path: path, w: w, h: h}
+	return nil
+}
+
+func (r *Renderer) openImage(a *model.Asset, bad map[string]string) error {
+	if _, ok := r.images[a.ID]; ok {
+		return nil
+	}
+	if why, ok := bad["i"+a.ID]; ok {
+		return errors.New(why)
+	}
+	f, err := os.Open(a.Resolve(r.base))
+	if err == nil {
+		var img image.Image
+		img, _, err = image.Decode(f)
+		f.Close()
+		if err == nil {
+			r.images[a.ID] = ui.NewBitmap(img)
+			return nil
+		}
+	}
+	bad["i"+a.ID] = fmt.Sprintf("画像が読めない %s: %v", a.DisplayName, err)
+	return errors.New(bad["i"+a.ID])
+}
+
+func (r *Renderer) openSound(a *model.Asset, bad map[string]string) error {
+	if _, ok := r.sounds[a.ID]; ok {
+		return nil
+	}
+	if why, ok := bad["s"+a.ID]; ok {
+		return errors.New(why)
+	}
+	snd, err := mrender.OpenSound(a.Resolve(r.base))
+	if err != nil {
+		bad["s"+a.ID] = fmt.Sprintf("音が読めない %s: %v", a.DisplayName, err)
+		return errors.New(bad["s"+a.ID])
+	}
+	r.sounds[a.ID] = snd
+	return nil
+}
+
+// MARK: - Composition
+
+// Composition は計画を MyGo の Composition にしたもの。
+// Scale は 1 で、ビューの 1 DIP がキャンバスの 1 px になる。
+func (r *Renderer) Composition() mrender.Composition {
+	c := r.Plan.Canvas
+	bg := c.BackgroundColor
+	return mrender.Composition{
+		Width: c.Width, Height: c.Height, FPS: float64(c.FPS), Frames: r.Plan.Frames, Scale: 1,
+		Background: color(bg, 1),
+		View:       r.view,
+	}
+}
+
+func (r *Renderer) view(f mrender.Frame) {
+	pl := r.Plan
+	for _, l := range pl.Layers {
+		from := max(0, l.Start-pl.First)
+		to := min(pl.Frames, l.End-pl.First)
+		if to <= from {
+			continue
+		}
+		l := l
+		switch l.Kind {
+		case timeline.KindVideo:
+			if v, ok := r.videos[l.Asset.ID]; ok {
+				f.Sequence(from, to-from, func(mrender.Frame) { r.videoLayer(f, l, v) })
+			}
+		case timeline.KindImage:
+			if b, ok := r.images[l.Asset.ID]; ok {
+				f.Sequence(from, to-from, func(mrender.Frame) { r.imageLayer(f, l, b) })
+			}
+		case timeline.KindText:
+			if t, ok := r.texts[l.Clip.ID]; ok {
+				f.Sequence(from, to-from, func(mrender.Frame) { r.textLayer(f, l, t) })
+			}
+		}
+	}
+	for _, snd := range pl.Sounds {
+		from := max(0, snd.Start-pl.First)
+		to := min(pl.Frames, snd.End-pl.First)
+		sound, ok := r.sounds[snd.Asset.ID]
+		if to <= from || !ok {
+			continue
+		}
+		snd := snd
+		f.Sequence(from, to-from, func(g mrender.Frame) {
+			// 頭が範囲の前から始まるクリップは、そのぶん素材の先から鳴らす。
+			lead := pl.Canvas.FrameTime(pl.First + from - snd.Start)
+			start := snd.Clip.Content.Media.SourceStart + lead
+			g.Audio(sound, mrender.AudioOptions{
+				Start: seconds(start),
+				VolumeFunc: func() float64 {
+					t := pl.Canvas.FrameTime(pl.First) + f.Exact()/float64(pl.Canvas.FPS)
+					return snd.Clip.EffectiveVolume(t)
+				},
+			})
+		})
+	}
+}
+
+// opacity はレイヤーの不透明度を、コマに合わせて変える style。
+func (r *Renderer) opacity(f mrender.Frame, l timeline.Layer) s.Attr {
+	return s.Opacity(func() float32 { return float32(r.Plan.Alpha(l, f.Index())) })
+}
+
+// mediaMatrix は映像・画像を回す変換。矩形の中心まわりに回す。
+//
+// Swift 版は Core Image（y が上向き）で回すので、正の角度は画面で反時計回り。
+// MyGo の Rotation は画面（y が下向き）で時計回りなので、符号を反転する。
+func mediaMatrix(rect model.Rect, rotation float64) (ui.Matrix, bool) {
+	if rotation == 0 {
+		return ui.Matrix{}, false
+	}
+	return ui.Rotation(float32(-rotation*180/3.141592653589793)).Around(float32(rect.MidX()), float32(rect.MidY())), true
+}
+
+func (r *Renderer) imageLayer(f mrender.Frame, l timeline.Layer, b *ui.Bitmap) {
+	w, h := b.Size()
+	rect := model.MediaRect(model.Size{W: float64(w), H: float64(h)}, l.Clip.Transform, r.Plan.Canvas.Size())
+	mrender.Layer().Style(r.opacity(f, l)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		draw := func() { p.Image(b, uiRect(rect), ui.FillBox) }
+		if m, ok := mediaMatrix(rect, l.Clip.Transform.Rotation); ok {
+			p.Transform(m, draw)
+		} else {
+			draw()
+		}
+	})
+}
+
+// videoLayer は映像のレイヤー。コマが進むたびに描き直させ、描くとき（Draw）に
+// 素材のコマを読む。
+//
+// 読むのを Draw でするのは、Draw がワーカー（プレビューではプレイヤー）の
+// ゴルーチンで走り、メインスレッドを塞がないから。また render.Video は音を混ぜる
+// ためにコマを一度描かずに進めるが、そのとき映像を読まずに済む。
+func (r *Renderer) videoLayer(f mrender.Frame, l timeline.Layer, v videoInfo) {
+	rect := model.MediaRect(model.Size{W: float64(v.w), H: float64(v.h)}, l.Clip.Transform, r.Plan.Canvas.Size())
+	src := &videoSource{path: v.path, w: v.w, h: v.h}
+	ui.OnCleanup(src.close)
+
+	var el ui.Element
+	mrender.Layer().Ref(&el).Style(r.opacity(f, l)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		bm := src.at(r.Plan.SourceTime(l, f.Index()))
+		if bm == nil {
+			return
+		}
+		draw := func() { p.Image(bm, uiRect(rect), ui.FillBox) }
+		if m, ok := mediaMatrix(rect, l.Clip.Transform.Rotation); ok {
+			p.Transform(m, draw)
+		} else {
+			draw()
+		}
+	})
+	ui.Watch(f.Index, func(int, int) { el.Repaint() })
+}
+
+// videoSource は 1 レイヤーぶんの映像の読み手。開くのは最初に描くとき。
+type videoSource struct {
+	path string
+	w, h int
+
+	mu     sync.Mutex
+	reader *video.Reader
+	bitmap *ui.Bitmap
+	err    error
+	last   time.Duration // bitmap に入っているコマの始まり
+	has    bool
+}
+
+// at は素材の時刻 t（秒）に映っているコマ。読めなければ nil。
+func (v *videoSource) at(t float64) *ui.Bitmap {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.err != nil {
+		return nil
+	}
+	if v.reader == nil {
+		v.reader, v.err = video.NewReader(v.path, video.ReaderOptions{})
+		if v.err != nil {
+			return nil
+		}
+		v.bitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, v.w, v.h)))
+	}
+	// コマ境界ちょうどの時刻が浮動小数の誤差で前のコマに落ちないよう、
+	// 1 コマよりずっと短いぶんだけ先を読む。
+	img, start, err := v.reader.Frame(seconds(t) + 250*time.Microsecond)
+	if err != nil {
+		if v.has {
+			return v.bitmap // 末尾を越えたら最後のコマのまま
+		}
+		v.err = err
+		return nil
+	}
+	if !v.has || start != v.last {
+		v.bitmap.UpdateYUV(img)
+		v.last, v.has = start, true
+	}
+	return v.bitmap
+}
+
+func (v *videoSource) close() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.reader != nil {
+		v.reader.Close()
+		v.reader = nil
+	}
+}
+
+func (r *Renderer) textLayer(f mrender.Frame, l timeline.Layer, t *textLayer) {
+	canvas := r.Plan.Canvas.Size()
+	m := overlayMatrix(l.Clip.Transform, canvas)
+	mrender.Layer().Style(r.opacity(f, l)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		p.Transform(m, func() { t.paint(p) })
+	})
+}
+
+// overlayMatrix はテキストを置く変換。キャンバスの中心まわりに拡大・回転し、位置をずらす
+// （model.OverlayRect と同じ式）。回転の向きは mediaMatrix と同じく反転する。
+func overlayMatrix(t model.Transform, canvas model.Size) ui.Matrix {
+	cx, cy := float32(canvas.W/2), float32(canvas.H/2)
+	return ui.Translation(-cx, -cy).
+		Then(ui.Scaling(float32(t.Scale), float32(t.Scale))).
+		Then(ui.Rotation(float32(-t.Rotation * 180 / 3.141592653589793))).
+		Then(ui.Translation(cx+float32(t.Position.X*canvas.W), cy+float32(t.Position.Y*canvas.H)))
+}
+
+// MARK: - 出力
+
+// Still は出力の i コマ目の絵。
+func (r *Renderer) Still(i int, o mrender.Options) (*image.RGBA, error) {
+	return mrender.Still(r.Composition(), i, o)
+}
+
+// Video は動画ファイルに書き出す。
+func (r *Renderer) Video(ctx context.Context, path string, o mrender.Options) error {
+	return mrender.Video(ctx, r.Composition(), path, o)
+}
+
+// MARK: - 小物
+
+func seconds(t float64) time.Duration { return time.Duration(t * float64(time.Second)) }
+
+func uiRect(r model.Rect) ui.Rect {
+	return ui.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
+}
+
+// color は model の色を MyGo の色に。alpha は掛ける不透明度。
+func color(c model.Color, alpha float64) s.Color {
+	b := func(v float64) uint8 { return uint8(max(0, min(255, v*255+0.5))) }
+	return s.RGBA(b(c.R), b(c.G), b(c.B), float32(max(0, min(1, c.A*alpha))))
+}
