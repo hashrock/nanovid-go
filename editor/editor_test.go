@@ -335,3 +335,23 @@ func TestProbe(t *testing.T) {
 		t.Errorf("音声トラックの末尾に置かれていない: %+v", c)
 	}
 }
+
+func TestCopyPaste(t *testing.T) {
+	s := fixture()
+	s.Select("c1", false)
+	s.Select("t1", true)
+	text := s.CopyText()
+	other := New(model.Starter(), "/", "/y.nanovid")
+	other.Playhead = 10
+	other.Paste(ParsePayload(text))
+	v, tx := other.Project.Tracks[0].Clips, other.Project.Tracks[1].Clips
+	if len(v) != 1 || len(tx) != 1 || !near(v[0].Start, 10) || !near(tx[0].Start, 11) {
+		t.Fatalf("貼り付け: %+v %+v", v, tx)
+	}
+	if other.Project.Asset("V") == nil || other.Project.Template(tx[0].Content.Text.TemplateID) == nil {
+		t.Error("素材かテンプレートを運んでいない")
+	}
+	if ParsePayload("ただの文字") != nil {
+		t.Error("ただの文字を貼った")
+	}
+}

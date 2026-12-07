@@ -46,6 +46,41 @@ type Renderer struct {
 
 	// Problems は描けない・鳴らせない素材とその理由。描くときは飛ばす。
 	Problems []timeline.Skipped
+
+	o Options
+}
+
+// Options はレンダラの作り方。
+type Options struct {
+	// Cache は素材の調べた結果（映像の大きさ・画像）を、作り直しをまたいで使い回す。
+	// 編集のたびにプレビューを作り直すので、毎回ファイルを開き直さずに済む。nil なら使い回さない。
+	Cache *Cache
+	// NoSounds は音を展開しない（読めるかだけ確かめる）。プレビューは Mixer で鳴らすので要らない。
+	// これで作ったレンダラの Composition は音を持たない。
+	NoSounds bool
+}
+
+// Cache は素材のパスごとの、調べた結果。ゴルーチンをまたいで使える。
+// 画像は展開したものを持つ（描くのに要る）。映像と音は大きさと読めるかだけで、中身は持たない。
+type Cache struct {
+	mu     sync.Mutex
+	videos map[string]videoInfo
+	images map[string]*ui.Bitmap
+	sounds map[string]bool
+}
+
+// NewCache は空のキャッシュ。
+func NewCache() *Cache {
+	return &Cache{videos: map[string]videoInfo{}, images: map[string]*ui.Bitmap{}, sounds: map[string]bool{}}
+}
+
+// Forget は path の結果を捨てる（ファイルが差し替わったとき）。
+func (c *Cache) Forget(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.videos, path)
+	delete(c.images, path)
+	delete(c.sounds, path)
 }
 
 type videoInfo struct {
@@ -55,6 +90,11 @@ type videoInfo struct {
 
 // New は計画を立て、素材を開いて確かめる。開けない素材のクリップは Problems に入れて飛ばす。
 func New(p model.Project, base string) (*Renderer, error) {
+	return NewWith(p, base, Options{})
+}
+
+// NewWith は Options を指定して作る。
+func NewWith(p model.Project, base string, o Options) (*Renderer, error) {
 	pl := timeline.Build(p)
 	if pl.Frames == 0 {
 		return nil, errors.New("書き出す範囲が空（クリップが無いか、範囲が 1 コマに満たない）")
@@ -66,6 +106,7 @@ func New(p model.Project, base string) (*Renderer, error) {
 		images: map[string]*ui.Bitmap{},
 		sounds: map[string]*mrender.Sound{},
 		texts:  map[string]*textLayer{},
+		o:      o,
 	}
 	bad := map[string]string{}
 	problem := func(c model.Clip, reason string) {
@@ -108,6 +149,15 @@ func (r *Renderer) openVideo(a *model.Asset, bad map[string]string) error {
 		return errors.New(why)
 	}
 	path := a.Resolve(r.base)
+	if c := r.o.Cache; c != nil {
+		c.mu.Lock()
+		v, ok := c.videos[path]
+		c.mu.Unlock()
+		if ok {
+			r.videos[a.ID] = v
+			return nil
+		}
+	}
 	rd, err := video.NewReader(path, video.ReaderOptions{})
 	if err != nil {
 		bad["v"+a.ID] = unreadable("映像", a, r.base, err)
@@ -115,7 +165,13 @@ func (r *Renderer) openVideo(a *model.Asset, bad map[string]string) error {
 	}
 	w, h := rd.Size()
 	rd.Close()
-	r.videos[a.ID] = videoInfo{path: path, w: w, h: h}
+	v := videoInfo{path: path, w: w, h: h}
+	r.videos[a.ID] = v
+	if c := r.o.Cache; c != nil {
+		c.mu.Lock()
+		c.videos[path] = v
+		c.mu.Unlock()
+	}
 	return nil
 }
 
@@ -126,13 +182,29 @@ func (r *Renderer) openImage(a *model.Asset, bad map[string]string) error {
 	if why, ok := bad["i"+a.ID]; ok {
 		return errors.New(why)
 	}
-	f, err := os.Open(a.Resolve(r.base))
+	path := a.Resolve(r.base)
+	if c := r.o.Cache; c != nil {
+		c.mu.Lock()
+		b, ok := c.images[path]
+		c.mu.Unlock()
+		if ok {
+			r.images[a.ID] = b
+			return nil
+		}
+	}
+	f, err := os.Open(path)
 	if err == nil {
 		var img image.Image
 		img, _, err = image.Decode(f)
 		f.Close()
 		if err == nil {
-			r.images[a.ID] = ui.NewBitmap(img)
+			b := ui.NewBitmap(img)
+			r.images[a.ID] = b
+			if c := r.o.Cache; c != nil {
+				c.mu.Lock()
+				c.images[path] = b
+				c.mu.Unlock()
+			}
 			return nil
 		}
 	}
@@ -161,12 +233,50 @@ func (r *Renderer) openSound(snd timeline.Sound, bad map[string]string) error {
 	start := snd.Clip.Content.Media.SourceStart + pl.Canvas.FrameTime(pl.First+from-snd.Start)
 	length := pl.Canvas.FrameTime(to - from)
 
+	if r.o.NoSounds {
+		path := a.Resolve(r.base)
+		if c := r.o.Cache; c != nil {
+			c.mu.Lock()
+			ok := c.sounds[path]
+			c.mu.Unlock()
+			if ok {
+				return nil
+			}
+		}
+		if err := checkSound(path); err != nil {
+			bad["s"+a.ID] = unreadable("音", a, r.base, err)
+			return errors.New(bad["s"+a.ID])
+		}
+		if c := r.o.Cache; c != nil {
+			c.mu.Lock()
+			c.sounds[path] = true
+			c.mu.Unlock()
+		}
+		return nil
+	}
 	sound, err := openSoundRange(a.Resolve(r.base), start, length)
 	if err != nil {
 		bad["s"+a.ID] = unreadable("音", a, r.base, err)
 		return errors.New(bad["s"+a.ID])
 	}
 	r.sounds[snd.Clip.ID] = sound
+	return nil
+}
+
+// checkSound は path の音が読めるかだけを確かめる（展開しない）。
+func checkSound(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	d, _, err := audio.NewDecoder(f)
+	if err != nil {
+		return err
+	}
+	if c, ok := d.(io.Closer); ok {
+		c.Close()
+	}
 	return nil
 }
 

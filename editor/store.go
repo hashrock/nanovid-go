@@ -32,6 +32,9 @@ type Store struct {
 	Message string
 	// Dirty は保存してから変えたか。
 	Dirty bool
+	// Version はプロジェクトを書き換えるたびに増える（取り消し・やり直しも）。
+	// 選択や再生ヘッドだけの変更では増えない。描き直すかを決めるのに使う。
+	Version int
 
 	undo, redo  []model.Project
 	coalesceKey string
@@ -75,6 +78,7 @@ func (s *Store) EditCoalescing(key string, body func(p *model.Project)) {
 	}
 	s.coalesceKey = key
 	body(&s.Project)
+	s.Version++
 	s.Dirty = true
 	s.prune()
 	s.changed()
@@ -94,6 +98,7 @@ func (s *Store) Undo() {
 	s.Project = s.undo[len(s.undo)-1]
 	s.undo = s.undo[:len(s.undo)-1]
 	s.coalesceKey = ""
+	s.Version++
 	s.Dirty = true
 	s.prune()
 	s.changed()
@@ -107,6 +112,7 @@ func (s *Store) Redo() {
 	s.Project = s.redo[len(s.redo)-1]
 	s.redo = s.redo[:len(s.redo)-1]
 	s.coalesceKey = ""
+	s.Version++
 	s.Dirty = true
 	s.prune()
 	s.changed()

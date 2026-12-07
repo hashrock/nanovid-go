@@ -1,8 +1,8 @@
-// nanovid-app はプロジェクトを開いて再生するアプリ（いまはプレビューだけ）。
+// nanovid-app は動画の編集アプリ。
 //
-//	go run ./cmd/nanovid-app [プロジェクト.nanovid]
+//	go run ./cmd/nanovid-app [プロジェクト.nanovid ...]
 //
-// 引数が無ければ「開く」パネルで選ぶ。
+// 引数が無ければ新しいプロジェクトを開く。プロジェクトごとに 1 つのウィンドウ。
 package main
 
 import (
@@ -10,105 +10,125 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/editor"
+	"github.com/hashrock/nanovid-go/internal/exportjob"
 	"github.com/hashrock/nanovid-go/model"
-	"github.com/hashrock/nanovid-go/preview"
-	"github.com/hashrock/nanovid-go/render"
+	"github.com/hashrock/nanovid-go/studio"
 )
 
 func main() {
-	start := ""
-	if len(os.Args) > 1 {
-		start = os.Args[1]
-	}
+	exportjob.Main() // 書き出し役として起こされたなら、書き出して終わる
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
-			Title:     "nanovid",
-			Width:     1280,
-			Height:    820,
-			MinWidth:  720,
-			MinHeight: 480,
-			Content:   ui.View(func() { app(start) }),
-		})
+		if len(os.Args) > 1 {
+			for _, p := range os.Args[1:] {
+				openProject(p)
+			}
+			return
+		}
+		newProject()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-// app は開いているプロジェクトを持つ。開き直すと前の再生を閉じる。
-func app(start string) {
-	// 引数で渡されたものは、シグナルを作る前に開いて初めの値にする
-	// （組み立ての最中にシグナルを書き換えない）。
-	var first *preview.Preview
-	firstErr := ""
-	if start != "" {
-		p, err := load(start)
-		if err != nil {
-			firstErr = err.Error()
-		}
-		first = p
-	}
-	current := ui.NewSignal(first)
-	failure := ui.NewSignal(firstErr)
-	open := func(path string) {
-		p, err := load(path)
-		if err != nil {
-			failure.Set(err.Error())
-			return
-		}
-		if old := current.Peek(); old != nil {
-			old.Close()
-		}
-		failure.Set("")
-		current.Set(p)
-	}
-	choose := func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Title:   "プロジェクトを開く",
-			Filters: []mygo.FileFilter{{Name: "nanovid", Extensions: []string{"nanovid", "json"}}},
-		})
-		if err != nil {
-			failure.Set(err.Error())
-			return
-		}
-		if len(paths) > 0 {
-			open(paths[0])
-		}
-	}
-	ui.OnCleanup(func() {
-		if p := current.Peek(); p != nil {
-			p.Close()
-		}
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyO, choose)
+// host はファイルのパネルとウィンドウを開くこと。
+type host struct{ win **mygo.Window }
 
-	ui.Dynamic(func() {
-		p := current.Get()
-		if p == nil {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
-				ui.Text("nanovid").Style(s.FontSize(28), s.FontWeight(s.Bold))
-				ui.PrimaryButton("プロジェクトを開く…").OnClick(choose)
-				ui.Text(failure.Get).Style(s.TextColor(s.Palette.Danger))
-			})
-			return
-		}
-		p.View()
-	})
+func filters(exts []string) []mygo.FileFilter {
+	if len(exts) == 0 {
+		return nil
+	}
+	return []mygo.FileFilter{{Name: strings.Join(exts, ", "), Extensions: exts}}
 }
 
-func load(path string) (*preview.Preview, error) {
-	proj, base, err := model.Load(path)
+func (h host) OpenFiles(title string, exts []string, multiple bool) []string {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: *h.win, Title: title, Filters: filters(exts), Multiple: multiple})
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	r, err := render.New(proj, base)
+	return paths
+}
+
+func (h host) SaveFile(title, name string, exts []string) string {
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: *h.win, Title: title, DefaultPath: name, Filters: filters(exts), CreateDirectories: true})
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return ""
 	}
-	return preview.New(r, preview.Options{})
+	return path
+}
+
+func (h host) OpenProject(path string) { openProject(path) }
+func (h host) NewProject()             { newProject() }
+
+func newProject() {
+	p := model.Starter()
+	p.Name = "無題"
+	home, _ := os.UserHomeDir()
+	show(editor.New(p, filepath.Join(home, "Movies"), ""))
+}
+
+func openProject(path string) {
+	p, base, err := model.Load(path)
+	if err != nil {
+		mygo.Dialog.Error("開けません", err.Error())
+		return
+	}
+	abs, _ := filepath.Abs(path)
+	if p.Name == "" {
+		p.Name = strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
+	}
+	show(editor.New(p, base, abs))
+}
+
+// show はプロジェクトのウィンドウを開く。未保存で閉じようとしたら確かめる。
+func show(st *editor.Store) {
+	var win *mygo.Window
+	self, _ := os.Executable()
+	sv := studio.New(st, studio.Options{Host: host{&win}, ExportCommand: []string{self}})
+	win = mygo.NewWindow(mygo.WindowOptions{
+		Title:     st.Project.Name,
+		Width:     1440,
+		Height:    900,
+		MinWidth:  960,
+		MinHeight: 640,
+		Content: ui.View(func() {
+			sv.View()
+			ui.Watch(sv.Title, func(t, _ string) {
+				win.SetTitle(t)
+				win.SetDocumentEdited(st.Dirty)
+			})
+		}),
+	})
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if !st.Dirty {
+			return
+		}
+		r, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:             win,
+			Type:               mygo.MessageWarning,
+			Message:            fmt.Sprintf("「%s」の変更を保存しますか？", st.Project.Name),
+			Detail:             "保存しないと、変更は失われます。",
+			Buttons:            []string{"保存", "キャンセル", "保存しない"},
+			CancelButton:       1,
+			DestructiveButtons: []int{2},
+		})
+		if err != nil {
+			e.PreventDefault()
+			return
+		}
+		switch r.Button {
+		case 0:
+			if !sv.SaveForClose() {
+				e.PreventDefault()
+			}
+		case 1:
+			e.PreventDefault()
+		}
+	})
 }

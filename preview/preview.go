@@ -155,7 +155,22 @@ var (
 
 // View は再生の画面。左に絵、右にこのコマのレイヤー、下に再生の操作。
 func (p *Preview) View() {
-	p.syncSound()
+	p.Attach()
+	p.Shortcuts()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			p.VideoView()
+			p.sidebar()
+		})
+		p.Transport()
+	})
+}
+
+// Attach は音を絵に付いていかせる。画面に載せるとき一度呼ぶ（外れると止まる）。
+func (p *Preview) Attach() { p.syncSound() }
+
+// Shortcuts は再生のキー操作（Space、← →、Shift+← →、Home / End）。
+func (p *Preview) Shortcuts() {
 	ui.Shortcut(0, ui.KeySpace, p.Toggle)
 	ui.Shortcut(0, ui.KeyLeft, func() { p.Step(-1) })
 	ui.Shortcut(0, ui.KeyRight, func() { p.Step(1) })
@@ -163,16 +178,23 @@ func (p *Preview) View() {
 	ui.Shortcut(ui.Shift, ui.KeyRight, func() { p.Step(int(p.fps)) })
 	ui.Shortcut(0, ui.KeyHome, func() { p.Pause(); p.Seek(0) })
 	ui.Shortcut(0, ui.KeyEnd, func() { p.Pause(); p.Seek(p.Frames() - 1) })
+}
 
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Row().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(s.Hex("#000000")), s.Padding(8)).Children(func() {
-				ui.Video(p.Player).Fit(ui.Contain).Label("プレビュー").Style(s.Width(s.Fill), s.Height(s.Fill))
-			})
-			p.sidebar()
-		})
-		p.transport()
+// VideoView は絵だけ（黒地に縦横比を保って収める）。
+func (p *Preview) VideoView() {
+	ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(s.Hex("#000000")), s.Padding(8)).Children(func() {
+		ui.Video(p.Player).Fit(ui.Contain).Label("プレビュー").Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
+}
+
+// TimelineTime はコマのタイムライン上の時刻（秒）。
+func (p *Preview) TimelineTime(frame int) float64 {
+	return p.R.Plan.Canvas.FrameTime(p.R.Plan.First + frame)
+}
+
+// FrameOf はタイムライン上の時刻のコマ（出力の範囲に収める）。
+func (p *Preview) FrameOf(sec float64) int {
+	return max(0, min(p.Frames()-1, p.R.Plan.Canvas.FrameIndex(sec)-p.R.Plan.First))
 }
 
 func (p *Preview) sidebar() {
@@ -212,7 +234,8 @@ func (p *Preview) sidebar() {
 	})
 }
 
-func (p *Preview) transport() {
+// Transport は再生の操作の列（ボタン・スライダ・位置）。
+func (p *Preview) Transport() {
 	pos := ui.NewSignal(0.0)
 	// スライダは映っているコマに付いていき、動かされたらそこへ飛ぶ。
 	ui.Watch(func() float64 { return float64(p.Current()) }, func(v, _ float64) { pos.Set(v) })

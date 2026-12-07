@@ -27,11 +27,13 @@ import (
 
 	"github.com/hashrock/nanovid-go/internal/check"
 	"github.com/hashrock/nanovid-go/internal/sample"
+	"github.com/hashrock/nanovid-go/internal/exportjob"
 	"github.com/hashrock/nanovid-go/model"
 	"github.com/hashrock/nanovid-go/render"
 )
 
 func main() {
+	exportjob.Main() // アプリから書き出し役として起こされたとき
 	if len(os.Args) < 2 {
 		usage()
 	}
