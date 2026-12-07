@@ -62,7 +62,7 @@ type Preview struct {
 	// 再生を始めるときに合わせる。
 	playerAt int
 	ctx     *ui.Context
-	comp    mrender.Composition
+	sources *render.Sources // 止まっているときの絵を描く素材の映像（開いたまま）
 	o       Options
 }
 
@@ -71,14 +71,14 @@ func New(r *render.Renderer, o Options) (*Preview, error) {
 	if o.Width == 0 {
 		o.Width = 960
 	}
-	comp := r.PreviewComposition(o.Width)
-	player, err := mrender.NewPlayer(comp)
+	player, err := mrender.NewPlayer(r.PreviewComposition(o.Width))
 	if err != nil {
 		return nil, err
 	}
+	sources := render.NewSources()
 	player.Pause()
 	p := &Preview{R: r, Player: player, fps: float64(r.Plan.Canvas.FPS), shown: ui.NewSignal(0),
-		still: ui.NewSignal[*ui.Bitmap](nil), stillAt: -1, stillWant: -1, comp: comp, o: o}
+		still: ui.NewSignal[*ui.Bitmap](nil), stillAt: -1, stillWant: -1, sources: sources, o: o}
 	if !o.Mute {
 		p.sound = audio.NewPlayer(r.NewMixer())
 	}
@@ -88,6 +88,7 @@ func New(r *render.Renderer, o Options) (*Preview, error) {
 // Close は再生を止め、開いている素材を閉じる。
 func (p *Preview) Close() {
 	p.closed = true // 描きかけの絵は捨てる
+	p.sources.Close()
 	p.Player.Close()
 	if p.sound != nil {
 		p.sound.Close()
@@ -164,9 +165,9 @@ func (p *Preview) drawStill() {
 		return
 	}
 	p.stillBusy = true
-	c, comp := p.ctx, p.comp
+	c, comp := p.ctx, p.R.StillAt(p.o.Width, frame, p.sources)
 	go func() {
-		img, err := mrender.Still(comp, frame, mrender.Options{Workers: 1})
+		img, err := mrender.Still(comp, 0, mrender.Options{Workers: 1})
 		if err != nil {
 			log.Printf("プレビュー: %d コマ目を描けない: %v", frame, err)
 		}

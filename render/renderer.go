@@ -360,20 +360,41 @@ func unreadable(what string, a *model.Asset, base string, err error) string {
 
 // Composition は計画を MyGo の Composition にしたもの。書き出しと検査はこれを使う。
 // Scale は 1 で、ビューの 1 DIP がキャンバスの 1 px になる。
-func (r *Renderer) Composition() mrender.Composition { return r.composition(1) }
+func (r *Renderer) Composition() mrender.Composition { return r.composition(1, nil) }
 
 // PreviewComposition はプレビュー用の、幅を width px に縮めた Composition。
 // 組み立ては書き出しと同じで、Scale（1 DIP が何 px か）で縮めるだけなので、置き場所は変わらない。
 // 素材の映像も縮めて読む（デコーダが縮められるところでは縮めながら読む）。
 // width がキャンバスの幅以上なら Composition と同じ。
 func (r *Renderer) PreviewComposition(width int) mrender.Composition {
-	if width <= 0 || width >= r.Plan.Canvas.Width {
-		return r.composition(1)
-	}
-	return r.composition(float64(width) / float64(r.Plan.Canvas.Width))
+	return r.composition(r.previewScale(width), nil)
 }
 
-func (r *Renderer) composition(scale float64) mrender.Composition {
+// StillAt は PreviewComposition の frame コマ目だけを 1 コマにした Composition
+// （mrender.Still(c, 0, …) で描く）。飛び飛びのコマを 1 枚ずつ描くときに使う。
+//
+// mrender.Still は描くコマの前のコマをすべて組み立てる（ui のアニメーションのため）ので、
+// そのまま後ろのコマを描くと、頭からそこまでの素材の映像まで読んでしまう。
+// nanovid の絵はコマ番号だけで決まるので、前のコマは要らない。
+//
+// 素材の映像は src で開いたままにし、描くたびに開き直さない（近いコマなら続きを読むだけ）。
+// src は使い終わったら Close する。
+func (r *Renderer) StillAt(width, frame int, src *Sources) mrender.Composition {
+	scale := r.previewScale(width)
+	c := r.composition(scale, src)
+	c.Frames = 1
+	c.View = func(f mrender.Frame) { r.view(f.Shift(-frame, 0), scale, src) }
+	return c
+}
+
+func (r *Renderer) previewScale(width int) float64 {
+	if width <= 0 || width >= r.Plan.Canvas.Width {
+		return 1
+	}
+	return float64(width) / float64(r.Plan.Canvas.Width)
+}
+
+func (r *Renderer) composition(scale float64, src *Sources) mrender.Composition {
 	c := r.Plan.Canvas
 	return mrender.Composition{
 		Width:      int(math.Round(float64(c.Width) * scale)),
@@ -382,11 +403,11 @@ func (r *Renderer) composition(scale float64) mrender.Composition {
 		Frames:     r.Plan.Frames,
 		Scale:      float32(scale),
 		Background: color(c.BackgroundColor, 1),
-		View:       func(f mrender.Frame) { r.view(f, scale) },
+		View:       func(f mrender.Frame) { r.view(f, scale, src) },
 	}
 }
 
-func (r *Renderer) view(f mrender.Frame, scale float64) {
+func (r *Renderer) view(f mrender.Frame, scale float64, src *Sources) {
 	pl := r.Plan
 	for _, l := range pl.Layers {
 		from := max(0, l.Start-pl.First)
@@ -398,7 +419,7 @@ func (r *Renderer) view(f mrender.Frame, scale float64) {
 		switch l.Kind {
 		case timeline.KindVideo:
 			if v, ok := r.videos[l.Asset.ID]; ok {
-				f.Sequence(from, to-from, func(mrender.Frame) { r.videoLayer(f, l, v, scale) })
+				f.Sequence(from, to-from, func(mrender.Frame) { r.videoLayer(f, l, v, scale, src) })
 			}
 		case timeline.KindImage:
 			if b, ok := r.images[l.Asset.ID]; ok {
@@ -465,14 +486,20 @@ func (r *Renderer) imageLayer(f mrender.Frame, l timeline.Layer, b *ui.Bitmap) {
 // 読むのを Draw でするのは、Draw がワーカー（プレビューではプレイヤー）の
 // ゴルーチンで走り、メインスレッドを塞がないから。また render.Video は音を混ぜる
 // ためにコマを一度描かずに進めるが、そのとき映像を読まずに済む。
-func (r *Renderer) videoLayer(f mrender.Frame, l timeline.Layer, v videoInfo, scale float64) {
+func (r *Renderer) videoLayer(f mrender.Frame, l timeline.Layer, v videoInfo, scale float64, pool *Sources) {
 	rect := model.MediaRect(model.Size{W: float64(v.w), H: float64(v.h)}, l.Clip.Transform, r.Plan.Canvas.Size())
-	src := &videoSource{path: v.path, w: v.w, h: v.h}
+	var opts video.ReaderOptions
 	if scale < 1 {
 		// 置く矩形の幅（キャンバスでの px に縮めた分）より細かくは要らない。
-		src.opts.MaxWidth = max(16, int(math.Ceil(rect.W*scale)))
+		opts.MaxWidth = max(16, int(math.Ceil(rect.W*scale)))
 	}
-	ui.OnCleanup(src.close)
+	var src *videoSource
+	if pool != nil {
+		src = pool.get(fmt.Sprintf("%s|%d", l.Clip.ID, opts.MaxWidth), v, opts)
+	} else {
+		src = &videoSource{path: v.path, w: v.w, h: v.h, opts: opts}
+		ui.OnCleanup(src.close)
+	}
 
 	var el ui.Element
 	mrender.Layer().Ref(&el).Style(r.opacity(f, l)).Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -502,13 +529,48 @@ type videoSource struct {
 	err    error
 	last   time.Duration // bitmap に入っているコマの始まり
 	has    bool
+	closed bool
+}
+
+// Sources は StillComposition で描くあいだ開いたままにする映像の読み手。
+// クリップ（と読む大きさ）ごとに 1 つ。持つのはデコーダと 1 コマぶんの絵だけ。
+type Sources struct {
+	mu     sync.Mutex
+	m      map[string]*videoSource
+	closed bool
+}
+
+// NewSources は空の Sources。
+func NewSources() *Sources { return &Sources{m: map[string]*videoSource{}} }
+
+func (s *Sources) get(key string, v videoInfo, opts video.ReaderOptions) *videoSource {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src := s.m[key]
+	if src == nil {
+		src = &videoSource{path: v.path, w: v.w, h: v.h, opts: opts, closed: s.closed}
+		s.m[key] = src
+	}
+	return src
+}
+
+// Close は開いている読み手をすべて閉じる。描いている最中でもよい（それ以降は何も映さない）。
+func (s *Sources) Close() {
+	s.mu.Lock()
+	s.closed = true
+	list := s.m
+	s.m = map[string]*videoSource{}
+	s.mu.Unlock()
+	for _, src := range list {
+		src.close()
+	}
 }
 
 // at は素材の時刻 t（秒）に映っているコマ。読めなければ nil。
 func (v *videoSource) at(t float64) *ui.Bitmap {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.err != nil {
+	if v.err != nil || v.closed {
 		return nil
 	}
 	if v.reader == nil {
@@ -538,6 +600,7 @@ func (v *videoSource) at(t float64) *ui.Bitmap {
 func (v *videoSource) close() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.closed = true
 	if v.reader != nil {
 		v.reader.Close()
 		v.reader = nil
@@ -564,9 +627,11 @@ func overlayMatrix(t model.Transform, canvas model.Size) ui.Matrix {
 
 // MARK: - 出力
 
-// Still は出力の i コマ目の絵。
+// Still は出力の i コマ目の絵（前のコマは組み立てない）。
 func (r *Renderer) Still(i int, o mrender.Options) (*image.RGBA, error) {
-	return mrender.Still(r.Composition(), i, o)
+	src := NewSources()
+	defer src.Close()
+	return mrender.Still(r.StillAt(r.Plan.Canvas.Width, i, src), 0, o)
 }
 
 // Video は動画ファイルに書き出す。
