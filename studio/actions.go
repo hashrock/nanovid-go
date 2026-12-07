@@ -120,6 +120,28 @@ func (st *Studio) toolbar() {
 			m.Item("短い間も").OnClick(func() { st.cutSilence(editor.Tight) })
 		}).Disabled(func() bool { return st.busy.Get() != "" })
 		ui.Spacer()
+		mcpOn := ui.NewSignal(SharedMCP().Running())
+		ui.Show(mcpOn, func() {
+			ui.Text("● AI 操作を受け付け中").Style(s.FontSize(11), s.TextColor(s.Palette.Accent))
+		})
+		ui.MenuButton("AI 操作", func(m *ui.Menu) {
+			m.Item("AI から操作させる（MCP）").Checked(mcpOn.Peek()).OnClick(func() {
+				if SharedMCP().Running() {
+					SharedMCP().Stop()
+					mcpOn.Set(false)
+					st.ctx.Toast("MCP サーバを止めました")
+					return
+				}
+				if err := SharedMCP().Start(); err != nil {
+					st.fail("MCP サーバ", err)
+					return
+				}
+				SharedMCP().Attach(st)
+				mcpOn.Set(true)
+				st.ctx.AddToast(ui.Toast{Title: "MCP サーバを始めました", Description: MCPEndpoint + "（このマシンからだけ届く）", Timeout: 8 * time.Second})
+			})
+			m.Item("入口の URL をコピー").OnClick(func() { st.ctx.WriteClipboard(MCPEndpoint) })
+		}).Tooltip("Claude などの AI に、開いているプロジェクトを編集させる")
 		ui.PrimaryButton("書き出す…").OnClick(st.exportVideo).Disabled(func() bool { return st.busy.Get() != "" })
 	})
 }
@@ -199,6 +221,7 @@ func (st *Studio) fail(what string, err error) {
 // fn は進み具合を report で知らせる（0…1）。終わったら done を画面のスレッドで呼ぶ。
 func (st *Studio) run(label string, fn func(ctx context.Context, report func(float64)) error, done func(err error)) {
 	if st.busy.Peek() != "" {
+		done(errors.New("ほかの作業（" + st.busy.Peek() + "）が終わってから"))
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -298,11 +321,25 @@ func (st *Studio) exportSubtitles(format string) {
 }
 
 // cutSilence はタイムラインの音を測って、無音を全トラックから抜く。
-// 測っている間に編集されたら、抜く場所がずれるので抜かない。
 func (st *Studio) cutSilence(o editor.SilenceOptions) {
+	st.CutSilence(o, func(removed float64, n int, err error) {
+		switch {
+		case errors.Is(err, context.Canceled):
+		case err != nil:
+			st.fail("無音カット", err)
+		case n == 0:
+			st.ctx.Toast("抜く無音はありませんでした")
+		default:
+			st.ctx.Toast(fmt.Sprintf("無音を %d か所、%.1f 秒抜きました（⌘Z で戻せます）", n, removed))
+		}
+	})
+}
+
+// CutSilence は無音を抜き、抜いた秒数と箇所の数を done に渡す（画面のスレッドで）。
+// 測っている間に編集されたら、抜く場所がずれるので抜かない。
+func (st *Studio) CutSilence(o editor.SilenceOptions, done func(removed float64, n int, err error)) {
 	if st.St.Project.ContentEnd() <= 0 {
-		st.St.Message = "タイムラインが空です"
-		st.bump()
+		done(0, 0, errors.New("タイムラインが空です"))
 		return
 	}
 	proj := st.St.Project.Clone()
@@ -321,17 +358,11 @@ func (st *Studio) cutSilence(o editor.SilenceOptions) {
 		cuts = editor.SilenceCuts(editor.Levels{Origin: origin, Window: 0.01, RMS: rms}, o, &proj)
 		return nil
 	}, func(err error) {
-		switch {
-		case err == context.Canceled:
-			return
-		case err != nil:
-			st.fail("無音カット", err)
-			return
-		case st.St.Version != version:
-			st.fail("無音カット", fmt.Errorf("測っている間にタイムラインが変わったので抜かなかった"))
-			return
-		case len(cuts) == 0:
-			st.ctx.Toast("抜く無音はありませんでした")
+		if err == nil && st.St.Version != version {
+			err = errors.New("測っている間にタイムラインが変わったので抜かなかった")
+		}
+		if err != nil || len(cuts) == 0 {
+			done(0, 0, err)
 			return
 		}
 		total := 0.0
@@ -339,7 +370,7 @@ func (st *Studio) cutSilence(o editor.SilenceOptions) {
 			total += c.End - c.Start
 		}
 		st.St.Extract(cuts)
-		st.ctx.Toast(fmt.Sprintf("無音を %d か所、%.1f 秒抜きました（⌘Z で戻せます）", len(cuts), total))
+		done(total, len(cuts), nil)
 	})
 }
 

@@ -231,6 +231,14 @@ func (st *Studio) View() {
 		st.scheduleRebuild()
 	}
 	ui.OnCleanup(st.Close)
+	ui.OnCleanup(func() { SharedMCP().Detach(st) })
+	SharedMCP().Attach(st)
+	// 前に出た画面を MCP の相手にする。
+	ui.Watch(func() bool { return st.ctx.WindowActive().Get() }, func(on, _ bool) {
+		if on {
+			SharedMCP().Attach(st)
+		}
+	})
 	st.rebuild()
 
 	// 再生ヘッドをプレビューに付いていかせる（再生中と、プレビューの操作でコマが動いたとき）。
