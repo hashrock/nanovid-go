@@ -61,9 +61,9 @@ type Preview struct {
 	// 止まっている間のシーク（スクラブ）では動かさず、絵は still に任せる。
 	// 再生を始めるときに合わせる。
 	playerAt int
-	ctx     *ui.Context
-	sources *render.Sources // 止まっているときの絵を描く素材の映像（開いたまま）
-	o       Options
+	ctx      *ui.Context
+	sources  *render.Sources // 止まっているときの絵を描く素材の映像（開いたまま）
+	o        Options
 }
 
 // New は再生を用意する。止まった状態で最初のコマを映す。
