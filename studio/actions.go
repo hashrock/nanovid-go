@@ -12,6 +12,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/editor"
 	"github.com/hashrock/nanovid-go/internal/exportjob"
 	"github.com/hashrock/nanovid-go/model"
@@ -75,7 +77,7 @@ func (st *Studio) shortcuts() {
 func (st *Studio) toolbar() {
 	S := st.St
 	ui.Row().Style(s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Center), panel).Children(func() {
-		ui.MenuButton("ファイル", func(m *ui.Menu) {
+		icons.MenuButton(icons.File, "ファイル", func(m *ui.Menu) {
 			if h := st.o.Host; h != nil {
 				m.Item("新規 (⌘N)").OnClick(h.NewProject)
 				m.Item("開く… (⌘O)").OnClick(func() {
@@ -102,20 +104,24 @@ func (st *Studio) toolbar() {
 				m.Item("録音をすべて書き出す…").OnClick(func() { st.exportRecordingsDialog(nil) })
 			}
 		})
-		ui.Button("取り消す").Label("取り消す").OnClick(S.Undo).Disabled(func() bool { st.rev.Get(); return !S.CanUndo() })
-		ui.Button("やり直す").Label("やり直す").OnClick(S.Redo).Disabled(func() bool { st.rev.Get(); return !S.CanRedo() })
+		icons.IconButton(icons.Undo, "取り消す").Tooltip("取り消す（⌘Z）").OnClick(S.Undo).Disabled(func() bool { st.rev.Get(); return !S.CanUndo() })
+		icons.IconButton(icons.Redo, "やり直す").Tooltip("やり直す（⇧⌘Z）").OnClick(S.Redo).Disabled(func() bool { st.rev.Get(); return !S.CanRedo() })
 		ui.Divider().Style(s.Height(20))
-		ui.Button("分割").Tooltip("再生ヘッドで切る（S）").OnClick(S.SplitAtPlayhead)
-		ui.Button("削除").Tooltip("選んだクリップを消す（Delete）").OnClick(S.DeleteSelection)
-		ui.Button("詰めて削除").Tooltip("消して後ろを詰める（⌥⌘Delete）").OnClick(S.RippleDeleteSelection)
-		ui.Button("詰める").Tooltip("選んだクリップの隙間をなくす").OnClick(S.PackSelection)
+		icons.Button(icons.Split, "分割").Tooltip("再生ヘッドで切る（S）").OnClick(S.SplitAtPlayhead)
+		icons.Button(icons.Trash, "削除").Tooltip("選んだクリップを消す（Delete）").OnClick(S.DeleteSelection)
+		icons.Button(icons.RippleDel, "詰めて削除").Tooltip("消して後ろを詰める（⌥⌘Delete）").OnClick(S.RippleDeleteSelection)
+		icons.Button(icons.Pack, "詰める").Tooltip("選んだクリップの隙間をなくす").OnClick(S.PackSelection)
 		ui.Divider().Style(s.Height(20))
-		ui.Button(func() string {
+		extractLabel := func() string {
 			st.rev.Get()
 			if S.ExtractStart != nil {
 				return "ここまで抜く"
 			}
 			return "抜く範囲の開始"
+		}
+		ui.Button("").Label(extractLabel).Children(func() {
+			ui.Icon(icons.Extract).Style(s.Width(15), s.Height(15))
+			ui.Text(extractLabel).Style(s.NoWrap(true))
 		}).Tooltip("Q で開始、W で開始から再生ヘッドまでを抜いて詰める").OnClick(func() {
 			if S.ExtractStart != nil {
 				S.ExtractMarked()
@@ -123,7 +129,7 @@ func (st *Studio) toolbar() {
 				S.MarkExtractStart()
 			}
 		})
-		ui.MenuButton("無音カット", func(m *ui.Menu) {
+		icons.MenuButton(icons.Silence, "無音カット", func(m *ui.Menu) {
 			m.Item("長い間だけ").OnClick(func() { st.cutSilence(editor.Gentle) })
 			m.Item("ふつう").OnClick(func() { st.cutSilence(editor.Standard) })
 			m.Item("短い間も").OnClick(func() { st.cutSilence(editor.Tight) })
@@ -133,7 +139,7 @@ func (st *Studio) toolbar() {
 		ui.Show(mcpOn, func() {
 			ui.Text("● AI 操作を受け付け中").Style(s.FontSize(11), s.TextColor(s.Palette.Accent))
 		})
-		ui.MenuButton("AI 操作", func(m *ui.Menu) {
+		icons.MenuButton(icons.AI, "AI 操作", func(m *ui.Menu) {
 			m.Item("AI から操作させる（MCP）").Checked(mcpOn.Peek()).OnClick(func() {
 				if SharedMCP().Running() {
 					SharedMCP().Stop()
@@ -152,7 +158,7 @@ func (st *Studio) toolbar() {
 			m.Item("入口の URL をコピー").OnClick(func() { st.ctx.WriteClipboard(MCPEndpoint) })
 		}).Tooltip("Claude などの AI に、開いているプロジェクトを編集させる")
 		st.recordControl()
-		ui.PrimaryButton("書き出す…").OnClick(st.exportVideo).Disabled(func() bool { return st.busy.Get() != "" })
+		icons.PrimaryButton(icons.Export, "書き出す…").OnClick(st.exportVideo).Disabled(func() bool { return st.busy.Get() != "" })
 	})
 }
 

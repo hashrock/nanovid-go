@@ -6,6 +6,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/editor"
 	"github.com/hashrock/nanovid-go/model"
 )
@@ -33,7 +35,7 @@ func (st *Studio) library() {
 
 func (st *Studio) assetList() {
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Gap(4), s.Padding(0, 8, 8, 8)).Children(func() {
-		ui.Button("素材を読み込む…").Style(s.Width(s.Fill)).OnClick(st.importDialog)
+		icons.Button(icons.Import, "素材を読み込む…").Style(s.Width(s.Fill), s.Justify(s.Center)).OnClick(st.importDialog)
 		ui.Text("ここかタイムラインにファイルをドロップしても読み込める。タイムラインへドラッグして置く。").Style(muted)
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
@@ -45,17 +47,18 @@ func (st *Studio) assetList() {
 					for _, a := range p.Assets {
 						id := a.ID
 						ui.Row().Style(s.Width(s.Fill), s.Padding(6), s.Gap(4), s.Radius(6), s.Background(s.Palette.Background), s.Align(s.Center), s.Cursor(s.CursorGrab)).Children(func() {
+							ui.Icon(kindIcon(a.Kind)).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.MarginRight(2))
 							ui.Column().Style(s.Grow(1)).Children(func() {
 								ui.Text(a.DisplayName).Style(s.FontSize(12))
 								ui.Text(assetInfo(&a)).Style(muted, tabular)
 							})
-							ui.Button("並べる").Tooltip("種類の合うトラックの末尾に並べる").Style(s.FontSize(11), s.Padding(2, 6)).OnClick(func() {
+							icons.IconButton(icons.Append, "並べる").Tooltip("種類の合うトラックの末尾に並べる").Style(smallButton).OnClick(func() {
 								if a := st.St.Project.Asset(id); a != nil {
 									st.St.AppendAtEnd([]model.Asset{*a})
 								}
 							})
 							if st.St.IsRecording(a) {
-								ui.Button("書き出す…").Tooltip("録音の WAV をプロジェクトの外へ写す").Style(s.FontSize(11), s.Padding(2, 6)).
+								icons.IconButton(icons.Export, "書き出す…").Tooltip("録音の WAV をプロジェクトの外へ写す").Style(smallButton).
 									OnClick(func() { st.exportRecordingsDialog([]string{id}) })
 							}
 						}).Drag(assetDrag{ID: id}).Label(a.DisplayName)
@@ -64,6 +67,20 @@ func (st *Studio) assetList() {
 			})
 		})
 	})
+}
+
+// smallButton は一覧の行の小さなアイコンボタン。
+var smallButton = s.Of(s.Padding(4), s.FontSize(13))
+
+// kindIcon は素材の種類のアイコン。
+func kindIcon(k model.AssetKind) *ui.SVG {
+	switch k {
+	case model.AssetAudio:
+		return icons.Audio
+	case model.AssetImage:
+		return icons.Image
+	}
+	return icons.Video
 }
 
 func assetInfo(a *model.Asset) string {
@@ -87,9 +104,10 @@ func (st *Studio) templateList() {
 					for _, t := range p.TextTemplates {
 						id := t.ID
 						ui.Row().Style(s.Width(s.Fill), s.Padding(6), s.Gap(4), s.Radius(6), s.Background(s.Palette.Background), s.Align(s.Center), s.Cursor(s.CursorGrab)).Children(func() {
+							ui.Icon(icons.Text).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.MarginRight(2))
 							ui.Text(t.Name).Style(s.Grow(1), s.FontSize(12))
-							ui.Button("置く").Style(s.FontSize(11), s.Padding(2, 6)).OnClick(func() { st.addText(id) })
-							ui.MenuButton("…", func(m *ui.Menu) {
+							icons.IconButton(icons.Plus, "置く").Tooltip("再生ヘッドの位置に置く").Style(smallButton).OnClick(func() { st.addText(id) })
+							icons.IconButton(icons.More, "メニュー").Style(smallButton).Menu(func(m *ui.Menu) {
 								m.Item("編集…").OnClick(func() { st.templates.Edit(id) })
 								m.Item("複製").OnClick(func() { st.St.DuplicateTemplate(id) })
 								m.Item("消す").Danger().OnClick(func() { st.St.RemoveTemplate(id) })

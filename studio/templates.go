@@ -8,6 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/model"
 )
 
@@ -135,13 +137,13 @@ func (e *templateEditor) layers() {
 			})).OnClick(func() { e.node.Set(nid); e.reshaped() })
 		}
 		ui.Row().Style(s.Gap(4), s.MarginTop(6), s.Wrap(true)).Children(func() {
-			ui.Button("＋テキスト").OnClick(func() { e.addNode(true) })
-			ui.Button("＋図形").OnClick(func() { e.addNode(false) })
+			icons.Button(icons.Text, "テキスト").Label("＋テキスト").Tooltip("テキストを足す").OnClick(func() { e.addNode(true) })
+			icons.Button(icons.Stop, "図形").Label("＋図形").Tooltip("図形を足す").OnClick(func() { e.addNode(false) })
 		})
 		ui.Row().Style(s.Gap(4), s.Wrap(true)).Children(func() {
-			ui.Button("前へ").OnClick(func() { e.moveNode(1) })
-			ui.Button("後ろへ").OnClick(func() { e.moveNode(-1) })
-			ui.Button("消す").OnClick(e.removeNode)
+			icons.IconButton(icons.Forward, "前へ").OnClick(func() { e.moveNode(1) })
+			icons.IconButton(icons.Backward, "後ろへ").OnClick(func() { e.moveNode(-1) })
+			icons.IconButton(icons.Trash, "消す").OnClick(e.removeNode)
 		})
 	})
 }
@@ -432,13 +434,13 @@ func (e *templateEditor) propsEditor() {
 				v := dfield(e, func() bool { return def().Bool }, func(x bool) { *def() = model.BoolValue(x) })
 				ui.Switch(v, "既定値")
 			}
-			ui.Button("この項目を消す").OnClick(func() {
+			icons.Button(icons.Trash, "この項目を消す").OnClick(func() {
 				e.draft.Props = slices.DeleteFunc(e.draft.Props, func(p model.PropDef) bool { return p.ID == id })
 				e.reshaped()
 			})
 		})
 	}
-	ui.Button("＋項目を足す").OnClick(func() {
+	icons.Button(icons.Plus, "項目を足す").Label("＋項目を足す").OnClick(func() {
 		key := "prop"
 		for k := 1; e.draft.PropDef(key) != nil; k++ {
 			key = fmt.Sprintf("prop%d", k)

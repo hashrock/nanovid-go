@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/editor"
 	"github.com/hashrock/nanovid-go/internal/macav"
 	"github.com/hashrock/nanovid-go/model"
@@ -129,7 +131,7 @@ func (st *Studio) autoSubtitlesMenu() {
 	if !st.CanTranscribe() {
 		return
 	}
-	ui.MenuButton("音声から字幕を作る", func(m *ui.Menu) {
+	icons.MenuButton(icons.Captions, "音声から字幕を作る", func(m *ui.Menu) {
 		for _, l := range transcribeLocales {
 			m.Item("言語: " + l.Name).Checked(st.locale.Peek() == l.ID).
 				OnClick(func() { st.locale.Set(l.ID) })

@@ -64,7 +64,7 @@ func TestRecording(t *testing.T) {
 	}
 	st.SetPlayhead(2)
 	assets, tracks := len(S.Project.Assets), len(S.Project.Tracks)
-	if err := tt.Click("● 録音"); err != nil {
+	if err := tt.Click("録音"); err != nil {
 		t.Fatal(err)
 	}
 	pump(tt, 10)
@@ -73,10 +73,10 @@ func TestRecording(t *testing.T) {
 	}
 	rec.level(0.5)
 	pump(tt, 3)
-	if st.rec.level.Peek() != 0.5 || !tt.HasText("■ 止める") {
+	if st.rec.level.Peek() != 0.5 || !tt.HasText("止める") {
 		t.Errorf("音量のメーターと止めるボタン: %v", st.rec.level.Peek())
 	}
-	if err := tt.Click("■ 止める"); err != nil {
+	if err := tt.Click("止める"); err != nil {
 		t.Fatal(err)
 	}
 	pump(tt, 5)
@@ -96,7 +96,7 @@ func TestRecording(t *testing.T) {
 	}
 	// 許されていなければ始めない
 	rec.allowed = false
-	tt.Click("● 録音")
+	tt.Click("録音")
 	pump(tt, 10)
 	if st.Recording() || !strings.Contains(S.Message, "マイク") {
 		t.Errorf("許されていなければ伝える: %q", S.Message)
@@ -105,7 +105,7 @@ func TestRecording(t *testing.T) {
 
 func TestRecordingHiddenWithoutRecorder(t *testing.T) {
 	_, tt := sampleStudio(t)
-	if tt.HasText("● 録音") {
+	if tt.HasText("録音") {
 		t.Error("録音の部品が無ければ（Linux など）ボタンを出さない")
 	}
 }

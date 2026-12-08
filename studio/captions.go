@@ -7,6 +7,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/model"
 )
 
@@ -122,7 +124,7 @@ func (st *Studio) captionRow(id string) {
 			S.SetTextPropOn(map[string]bool{id: true}, key, model.StringValue(v), "caption:"+id)
 		})
 		ui.TextInput(text).Label("字幕の文言").Style(s.Grow(1))
-		ui.MenuButton("…", func(m *ui.Menu) {
+		icons.IconButton(icons.More, "字幕のメニュー").Style(smallButton).Menu(func(m *ui.Menu) {
 			m.Item("複製").OnClick(func() { S.Select(id, false); S.DuplicateSelection() })
 			m.Item("消す").Danger().OnClick(func() { S.Select(id, false); S.DeleteSelection() })
 		}).Label("字幕のメニュー")

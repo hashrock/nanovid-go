@@ -17,6 +17,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
 	"github.com/hashrock/nanovid-go/render"
 	"github.com/hashrock/nanovid-go/timeline"
 )
@@ -387,16 +388,25 @@ func (p *Preview) Transport() {
 		}
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.Button("⏮").Label("先頭へ").OnClick(func() { p.Pause(); p.Seek(0) })
-		ui.Button("◀").Label("前のコマ").OnClick(func() { p.Step(-1) })
-		ui.PrimaryButton(func() string {
+		icons.IconButton(icons.SkipBack, "先頭へ").Tooltip("先頭へ（Home）").OnClick(func() { p.Pause(); p.Seek(0) })
+		icons.IconButton(icons.StepBack, "前のコマ").Tooltip("前のコマ（←）").OnClick(func() { p.Step(-1) })
+		playLabel := func() string {
 			if p.Player.IsPlaying() {
 				return "一時停止"
 			}
 			return "再生"
-		}).Style(s.Width(88)).OnClick(p.Toggle)
-		ui.Button("▶").Label("次のコマ").OnClick(func() { p.Step(1) })
-		ui.Button("⏭").Label("末尾へ").OnClick(func() { p.Pause(); p.Seek(p.Frames() - 1) })
+		}
+		ui.PrimaryButton("").Label(playLabel).Tooltip("再生・一時停止（Space）").Style(s.Width(96)).OnClick(p.Toggle).Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if p.Player.IsPlaying() {
+					return icons.Pause
+				}
+				return icons.Play
+			}).Style(s.Width(15), s.Height(15))
+			ui.Text(playLabel).Style(s.NoWrap(true))
+		})
+		icons.IconButton(icons.StepForward, "次のコマ").Tooltip("次のコマ（→）").OnClick(func() { p.Step(1) })
+		icons.IconButton(icons.SkipForward, "末尾へ").Tooltip("末尾へ（End）").OnClick(func() { p.Pause(); p.Seek(p.Frames() - 1) })
 		ui.Slider(pos, 0, float64(max(1, p.Frames()-1))).Label("再生位置").Style(s.Grow(1))
 		ui.Text(func() string {
 			f := p.Current()

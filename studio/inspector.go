@@ -10,6 +10,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/model"
 )
 
@@ -164,8 +166,8 @@ func (st *Studio) clipInspector(clips []*model.Clip) {
 	}
 
 	ui.Row().Style(s.Gap(6), s.MarginTop(10)).Children(func() {
-		ui.Button("複製").OnClick(S.DuplicateSelection)
-		ui.Button("消す").OnClick(S.DeleteSelection)
+		icons.Button(icons.Copy, "複製").Tooltip("複製（D）").OnClick(S.DuplicateSelection)
+		icons.Button(icons.Trash, "消す").Tooltip("消す（Delete）").OnClick(S.DeleteSelection)
 	})
 }
 
@@ -186,7 +188,7 @@ func (st *Studio) transformFields(cur func() *model.Clip, all func(string, func(
 	row("縦（%）", func() { ui.NumberInput(py, -200, 200, 1).Label("縦の位置").Style(s.Grow(1)) })
 	row("大きさ（%）", func() { ui.NumberInput(sc, 1, 1000, 1).Label("大きさ").Style(s.Grow(1)) })
 	row("回転（度）", func() { ui.NumberInput(rot, -360, 360, 1).Label("回転").Style(s.Grow(1)) })
-	ui.Button("変形を戻す").OnClick(func() { all("", func(c *model.Clip) { c.Transform = model.Identity }) })
+	icons.Button(icons.Reset, "変形を戻す").OnClick(func() { all("", func(c *model.Clip) { c.Transform = model.Identity }) })
 }
 
 func (st *Studio) textFields(cur func() *model.Clip, tmpl model.TextTemplate) {
@@ -205,7 +207,7 @@ func (st *Studio) textFields(cur func() *model.Clip, tmpl model.TextTemplate) {
 		}
 	})
 	row("テンプレート", func() { ui.Select(chosen, names).Label("テンプレート").Style(s.Grow(1)) })
-	ui.Button("テンプレートを編集…").OnClick(func() { st.templates.Edit(tmpl.ID) })
+	icons.Button(icons.Edit, "テンプレートを編集…").OnClick(func() { st.templates.Edit(tmpl.ID) })
 
 	for _, d := range tmpl.Props {
 		k := d.Key
@@ -234,7 +236,7 @@ func (st *Studio) textFields(cur func() *model.Clip, tmpl model.TextTemplate) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.MarginTop(4)).Children(func() {
 			ui.Text(name).Style(s.FontSize(12), s.Grow(1))
 			ui.Show(overridden, func() {
-				ui.Button("既定に戻す").Style(s.FontSize(11), s.Padding(1, 6)).OnClick(func() { S.ResetTextProp(k) })
+				icons.IconButton(icons.Reset, "既定に戻す").Style(smallButton).OnClick(func() { S.ResetTextProp(k) })
 			})
 		})
 		switch d.Type {
@@ -345,11 +347,11 @@ func (st *Studio) projectInspector() {
 	end := field(st, func() float64 { return round2(S.Project.OutputEnd()) }, func(v float64) { S.SetOutputEnd(v, "out-end") })
 	row("開始", func() {
 		ui.NumberInput(start, 0, 100000, 0.1).Label("開始").Style(s.Grow(1))
-		ui.Button("ここ").Tooltip("再生ヘッドの位置にする").OnClick(func() { S.SetOutputStart(S.Playhead, "") })
+		icons.IconButton(icons.Here, "開始を再生ヘッドの位置にする").OnClick(func() { S.SetOutputStart(S.Playhead, "") })
 	})
 	row("終了", func() {
 		ui.NumberInput(end, 0, 100000, 0.1).Label("終了").Style(s.Grow(1))
-		ui.Button("ここ").Tooltip("再生ヘッドの位置にする").OnClick(func() { S.SetOutputEnd(S.Playhead, "") })
+		icons.IconButton(icons.Here, "終了を再生ヘッドの位置にする").OnClick(func() { S.SetOutputEnd(S.Playhead, "") })
 	})
 	ui.Text(func() string {
 		st.rev.Get()
@@ -358,7 +360,7 @@ func (st *Studio) projectInspector() {
 		}
 		return "決めた範囲で書き出す"
 	}).Style(muted)
-	ui.Button("クリップに合わせる").OnClick(S.ResetOutputRange)
+	icons.Button(icons.FitRange, "クリップに合わせる").OnClick(S.ResetOutputRange)
 
 	label("使い方")
 	ui.Text("クリックで選ぶ・Shift で足す・何もない所をドラッグで囲む。端をドラッグで長さ、真ん中で移動（上下でトラックを移る）。\n" +

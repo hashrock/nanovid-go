@@ -8,6 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/icons"
+
 	"github.com/hashrock/nanovid-go/model"
 )
 
@@ -97,11 +99,12 @@ func (st *Studio) timelineBar() {
 		ui.Segmented(st.bottomTab, "タイムライン", "字幕")
 		ui.Show(func() bool { return st.bottomTab.Get() == 1 }, st.autoSubtitlesMenu)
 		ui.Spacer()
-		ui.Button("映像トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackVideo) })
-		ui.Button("音声トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackAudio) })
-		ui.Button("－").Label("縮小").OnClick(func() { st.zoomBy(0.8, -1) })
-		ui.Button("＋").Label("拡大").OnClick(func() { st.zoomBy(1.25, -1) })
-		ui.Button("全体").Label("全体を表示").OnClick(st.zoomToFit)
+		icons.Button(icons.Plus, "映像トラック").Label("映像トラックを足す").Tooltip("映像トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackVideo) })
+		icons.Button(icons.Plus, "音声トラック").Label("音声トラックを足す").Tooltip("音声トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackAudio) })
+		ui.Divider().Style(s.Height(20))
+		icons.IconButton(icons.ZoomOut, "縮小").OnClick(func() { st.zoomBy(0.8, -1) })
+		icons.IconButton(icons.ZoomIn, "拡大").OnClick(func() { st.zoomBy(1.25, -1) })
+		icons.IconButton(icons.Fit, "全体を表示").OnClick(st.zoomToFit)
 	})
 }
 
@@ -115,18 +118,18 @@ func (st *Studio) trackHeaders() {
 				ui.Row().Style(s.Height(rowH), s.Padding(0, 6), s.Gap(4), s.Align(s.Center)).Children(func() {
 					ui.Text(t.Name).Style(s.Grow(1), s.FontSize(12), s.MaxLines(1)).Tooltip(t.Name)
 					if t.Kind == model.TrackAudio || t.Kind == model.TrackVideo {
-						st.trackToggle(id, "消音", t.IsMuted, func(t *model.Track) { t.IsMuted = !t.IsMuted })
+						st.trackToggle(id, "消音", t.IsMuted, icons.Muted, icons.Sound, func(t *model.Track) { t.IsMuted = !t.IsMuted })
 					}
 					if t.Kind == model.TrackVideo {
-						st.trackToggle(id, "隠す", t.IsHidden, func(t *model.Track) { t.IsHidden = !t.IsHidden })
+						st.trackToggle(id, "隠す", t.IsHidden, icons.Hidden, icons.Shown, func(t *model.Track) { t.IsHidden = !t.IsHidden })
 					}
-					st.trackToggle(id, "固定", t.IsLocked, func(t *model.Track) { t.IsLocked = !t.IsLocked })
-					ui.MenuButton("…", func(m *ui.Menu) {
+					st.trackToggle(id, "固定", t.IsLocked, icons.Locked, icons.Unlocked, func(t *model.Track) { t.IsLocked = !t.IsLocked })
+					icons.IconButton(icons.More, "トラックのメニュー").Menu(func(m *ui.Menu) {
 						m.Item("上へ").OnClick(func() { st.moveLane(id, -1) })
 						m.Item("下へ").OnClick(func() { st.moveLane(id, 1) })
 						m.Separator()
 						m.Item("トラックを消す").Danger().OnClick(func() { st.St.RemoveTrack(id) })
-					}).Label(t.Name+" のメニュー").Style(s.FontSize(10), s.Padding(1, 4))
+					}).Label(t.Name + " のメニュー").Style(trackButton)
 				})
 			}
 		})
@@ -152,9 +155,17 @@ func (st *Studio) moveLane(id string, dir int) {
 	}
 }
 
-func (st *Studio) trackToggle(id, label string, on bool, flip func(t *model.Track)) {
-	b := ui.Button(label).Label(label).OnClick(func() { st.St.UpdateTrack(id, flip) })
-	b.Style(s.FontSize(10), s.Padding(1, 4), s.Dynamic(func() s.Attr {
+// trackButton はトラックの見出しの小さなボタン。
+var trackButton = s.Of(s.Padding(3), s.FontSize(13))
+
+// trackToggle はトラックの切り替え（消音・隠す・固定）。オンのときは onIcon を目立たせる。
+func (st *Studio) trackToggle(id, label string, on bool, onIcon, offIcon *ui.SVG, flip func(t *model.Track)) {
+	icon := offIcon
+	if on {
+		icon = onIcon
+	}
+	b := icons.IconButton(icon, label).OnClick(func() { st.St.UpdateTrack(id, flip) })
+	b.Style(trackButton, s.Dynamic(func() s.Attr {
 		if on {
 			return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Hex("#ffffff")))
 		}
