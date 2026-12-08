@@ -6,6 +6,15 @@
   "main": "./cmd/nanovid-app",
   "webview": false,
   "fileAssociations": [
-    { "ext": ["nanovid"], "name": "nanovid Project", "mimeType": "application/x-nanovid" }
-  ]
+    {
+      "ext": [
+        "nanovid"
+      ],
+      "name": "nanovid Project",
+      "mimeType": "application/x-nanovid"
+    }
+  ],
+  "macos": {
+    "entitlements": "entitlements.plist"
+  }
 }
