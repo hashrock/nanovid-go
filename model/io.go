@@ -65,6 +65,8 @@ func Decode(data []byte) (Project, error) {
 // Encode は project.json を書く。キーの並びは Swift 版の .sortedKeys と同じではないが、
 // 読み書きの互換には関係しない。
 func Encode(p Project) ([]byte, error) {
+	p = p.Clone()
+	fillEmpty(&p)
 	return json.MarshalIndent(p, "", "  ")
 }
 
@@ -124,4 +126,38 @@ func embedding(p Project, dir string) Project {
 	}
 	p.Assets = assets
 	return p
+}
+
+// fillEmpty は空の一覧と表を null でなく [] と {} で書くようにする。
+// Swift 版はこれらを省けない値として読むので、null だと開けない（「データが見つからない」）。
+func fillEmpty(p *Project) {
+	if p.Assets == nil {
+		p.Assets = []Asset{}
+	}
+	if p.Tracks == nil {
+		p.Tracks = []Track{}
+	}
+	if p.TextTemplates == nil {
+		p.TextTemplates = []TextTemplate{}
+	}
+	for i := range p.TextTemplates {
+		t := &p.TextTemplates[i]
+		if t.Nodes == nil {
+			t.Nodes = []TemplateNode{}
+		}
+		if t.Props == nil {
+			t.Props = []PropDef{}
+		}
+	}
+	for i := range p.Tracks {
+		t := &p.Tracks[i]
+		if t.Clips == nil {
+			t.Clips = []Clip{}
+		}
+		for j := range t.Clips {
+			if x := t.Clips[j].Content.Text; x != nil && x.Props == nil {
+				x.Props = map[string]PropValue{}
+			}
+		}
+	}
 }
