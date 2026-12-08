@@ -51,6 +51,14 @@ go run ./cmd/nanovid-app [プロジェクト.nanovid ...]   # 引数が無けれ
 go tool mygo build                                    # dist/darwin-arm64/Nanovid Go.app と dmg
 ```
 
+配る .app は Developer ID で署名する（Hardened Runtime。マイクの entitlement は `entitlements.plist`）。
+公証は Swift 版と同じ `nanovid` のプロファイル（`xcrun notarytool store-credentials nanovid`）で:
+
+```sh
+go tool mygo build -sign "Developer ID Application: <名前> (<チーム ID>)" -skip-notarize   # 署名だけ
+go tool mygo build -sign "Developer ID Application: <名前> (<チーム ID>)"                  # 公証まで（mygo.json に macos.notarize が要る）
+```
+
 画面は Swift 版にならい、ふだんはプレビューとタイムラインだけにして編集対象に集中させる。
 操作は触れるまで地も枠も描かず、あまり使わないものは「…」と右クリックに入れている。
 
