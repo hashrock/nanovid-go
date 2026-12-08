@@ -55,13 +55,15 @@ func (st *Studio) ToggleRecording() {
 	path, err := st.St.RecordingPath(time.Now())
 	if errors.Is(err, editor.ErrNeedPackage) {
 		st.ctx.Toast("録音はプロジェクトの中に保存されます。先に保存先を選んでください")
-		st.saveAs()
-		path, err = st.St.RecordingPath(time.Now())
+		st.saveAs(func() {
+			if _, err := st.St.RecordingPath(time.Now()); err == nil {
+				st.ToggleRecording()
+			}
+		})
+		return
 	}
 	if err != nil {
-		if !errors.Is(err, editor.ErrNeedPackage) {
-			st.fail("録音を始められない", err)
-		}
+		st.fail("録音を始められない", err)
 		return
 	}
 	anchor := st.St.Playhead
@@ -154,10 +156,14 @@ func (st *Studio) exportRecordingsDialog(ids []string) {
 	if h == nil {
 		return
 	}
-	folder := h.ChooseFolder("録音を書き出す先")
-	if folder == "" {
-		return
-	}
+	h.ChooseFolder("録音を書き出す先", func(folder string) {
+		if folder != "" {
+			st.writeRecordings(ids, folder)
+		}
+	})
+}
+
+func (st *Studio) writeRecordings(ids []string, folder string) {
 	written, err := st.St.ExportRecordings(ids, folder)
 	if err != nil {
 		st.fail("録音を書き出せない", err)

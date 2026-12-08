@@ -58,18 +58,14 @@ func (st *Studio) shortcuts() {
 	ui.Shortcut(0, ui.KeyEqual, func() { st.zoomBy(1.25, -1) })
 	ui.Shortcut(0, ui.KeyMinus, func() { st.zoomBy(0.8, -1) })
 	ui.Shortcut(ui.Cmd, ui.KeyS, st.save)
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyS, st.saveAs)
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyS, func() { st.saveAs(nil) })
 	ui.Shortcut(ui.Cmd, ui.KeyE, st.exportVideo)
 	ui.Shortcut(ui.Cmd, ui.Key1, func() { st.showLibrary.Set(!st.showLibrary.Peek()) })
 	ui.Shortcut(ui.Cmd, ui.Key2, func() { st.showInspector.Set(!st.showInspector.Peek()) })
 	ui.Shortcut(0, ui.KeyF, st.zoomToFit)
 	ui.Shortcut(ui.Cmd, ui.KeyI, st.importDialog)
 	if h := st.o.Host; h != nil {
-		ui.Shortcut(ui.Cmd, ui.KeyO, func() {
-			if p := h.OpenFiles("プロジェクトを開く", []string{"nanovid", "json"}, false); len(p) > 0 {
-				h.OpenProject(p[0])
-			}
-		})
+		ui.Shortcut(ui.Cmd, ui.KeyO, st.openDialog)
 		ui.Shortcut(ui.Cmd, ui.KeyN, h.NewProject)
 	}
 }
@@ -78,14 +74,10 @@ func (st *Studio) shortcuts() {
 func (st *Studio) fileMenu(m *ui.Menu) {
 	if h := st.o.Host; h != nil {
 		m.Item("新規 (⌘N)").OnClick(h.NewProject)
-		m.Item("開く… (⌘O)").OnClick(func() {
-			if p := h.OpenFiles("プロジェクトを開く", []string{"nanovid", "json"}, false); len(p) > 0 {
-				h.OpenProject(p[0])
-			}
-		})
+		m.Item("開く… (⌘O)").OnClick(st.openDialog)
 	}
 	m.Item("保存 (⌘S)").OnClick(st.save)
-	m.Item("別名で保存… (⇧⌘S)").OnClick(st.saveAs)
+	m.Item("別名で保存… (⇧⌘S)").OnClick(func() { st.saveAs(nil) })
 	m.Separator()
 	m.Item("素材を読み込む… (⌘I)").OnClick(st.importDialog)
 	m.Separator()
@@ -162,9 +154,21 @@ func (st *Studio) paste() {
 
 // MARK: - 保存
 
+func (st *Studio) openDialog() {
+	h := st.o.Host
+	if h == nil {
+		return
+	}
+	h.OpenFiles("プロジェクトを開く", []string{"nanovid", "json"}, false, func(p []string) {
+		if len(p) > 0 {
+			h.OpenProject(p[0])
+		}
+	})
+}
+
 func (st *Studio) save() {
 	if st.St.Path == "" {
-		st.saveAs()
+		st.saveAs(nil)
 		return
 	}
 	if err := st.St.Save(); err != nil {
@@ -174,7 +178,8 @@ func (st *Studio) save() {
 	st.ctx.Toast("保存しました")
 }
 
-func (st *Studio) saveAs() {
+// saveAs は保存先を選んでもらって保存する。保存できたら then（nil でもよい）。
+func (st *Studio) saveAs(then func()) {
 	h := st.o.Host
 	if h == nil {
 		return
@@ -183,10 +188,15 @@ func (st *Studio) saveAs() {
 	if name == "" {
 		name = "無題"
 	}
-	path := h.SaveFile("別名で保存", name+".nanovid", []string{"nanovid"})
-	if path == "" {
-		return
-	}
+	h.SaveFile("別名で保存", name+".nanovid", []string{"nanovid"}, func(path string) {
+		if path != "" && st.saveTo(path) && then != nil {
+			then()
+		}
+	})
+}
+
+// saveTo は path へ保存する。保存できたら true。
+func (st *Studio) saveTo(path string) bool {
 	if filepath.Ext(path) != ".nanovid" && filepath.Ext(path) != ".json" {
 		path += ".nanovid"
 	}
@@ -204,9 +214,10 @@ func (st *Studio) saveAs() {
 	if err := st.St.Save(); err != nil {
 		st.St.Path = old
 		st.fail("保存できない", err)
-		return
+		return false
 	}
 	st.ctx.Toast("保存しました")
+	return true
 }
 
 func (st *Studio) fail(what string, err error) {
@@ -257,11 +268,11 @@ func (st *Studio) exportVideo() {
 	if name == "" {
 		name = "無題"
 	}
-	path := h.SaveFile("動画を書き出す", name+".mp4", []string{"mp4", "mov"})
-	if path == "" {
-		return
-	}
-	st.ExportTo(path, nil)
+	h.SaveFile("動画を書き出す", name+".mp4", []string{"mp4", "mov"}, func(path string) {
+		if path != "" {
+			st.ExportTo(path, nil)
+		}
+	})
 }
 
 // ExportTo は path へ動画を書き出す。終わったら done（nil でもよい）。
@@ -304,10 +315,14 @@ func (st *Studio) exportSubtitles(format string) {
 	if name == "" {
 		name = "無題"
 	}
-	path := h.SaveFile("字幕を書き出す", name+"."+format, []string{format})
-	if path == "" {
-		return
-	}
+	h.SaveFile("字幕を書き出す", name+"."+format, []string{format}, func(path string) {
+		if path != "" {
+			st.writeSubtitles(path, format)
+		}
+	})
+}
+
+func (st *Studio) writeSubtitles(path, format string) {
 	cues := editor.Cues(&st.St.Project)
 	text := editor.SRT(cues)
 	if format == "vtt" {

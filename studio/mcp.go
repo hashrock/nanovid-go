@@ -499,7 +499,9 @@ func (st *Studio) callTool(ctx context.Context, name string, a args) ([]any, err
 				}
 				folder = f
 			} else if h := st.o.Host; h != nil {
-				folder = h.ChooseFolder("録音を書き出す先")
+				ch := make(chan string, 1)
+				h.ChooseFolder("録音を書き出す先", func(f string) { ch <- f })
+				folder = <-ch
 			}
 			if folder == "" {
 				return nil, failure("The user cancelled the folder dialog. Nothing was exported.")

@@ -43,11 +43,19 @@ type Options struct {
 }
 
 // Host は画面から OS に頼むこと（アプリが渡す。試験では差し替える）。
+//
+// ファイルを選んでもらう 3 つは、選び終えたら done を呼ぶ（画面のゴルーチンで）。デスクトップでは
+// その場で呼ぶが、iPad では選択画面を閉じてから呼ぶので、呼んだ後にすぐ結果があるとは限らない。
 type Host interface {
-	OpenFiles(title string, exts []string, multiple bool) []string
-	SaveFile(title, name string, exts []string) string
+	// OpenFiles は開くファイルを選んでもらう。やめたら空。
+	OpenFiles(title string, exts []string, multiple bool, done func(paths []string))
+	// SaveFile は保存先を選んでもらう。やめたら ""。
+	SaveFile(title, name string, exts []string, done func(path string))
 	// ChooseFolder はフォルダを選んでもらう。やめたら ""。
-	ChooseFolder(title string) string
+	ChooseFolder(title string, done func(folder string))
+	// Bookmark は OpenFiles で選んだ path を、次に開くときにも読めるようにするブックマーク
+	// （iPad）。要らない OS では nil。
+	Bookmark(path string) []byte
 	// Confirm は message を出して、ok のボタンかキャンセルかを尋ねる。
 	Confirm(message, detail, ok string) bool
 	OpenProject(path string)

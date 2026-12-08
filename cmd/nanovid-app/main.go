@@ -41,7 +41,7 @@ func main() {
 				log.Println(err)
 			}
 		}
-		if !opened {
+		if !opened && !reopenLast() {
 			newProject()
 		}
 	})
@@ -60,28 +60,54 @@ func filters(exts []string) []mygo.FileFilter {
 	return []mygo.FileFilter{{Name: strings.Join(exts, ", "), Extensions: exts}}
 }
 
-func (h host) OpenFiles(title string, exts []string, multiple bool) []string {
+func (h host) OpenFiles(title string, exts []string, multiple bool, done func([]string)) {
+	if docs != nil {
+		docs.openFiles(*h.win, exts, false, multiple, done)
+		return
+	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: *h.win, Title: title, Filters: filters(exts), Multiple: multiple})
 	if err != nil {
-		return nil
+		paths = nil
 	}
-	return paths
+	done(paths)
 }
 
-func (h host) SaveFile(title, name string, exts []string) string {
+func (h host) SaveFile(title, name string, exts []string, done func(string)) {
+	if docs != nil {
+		docs.saveFile(*h.win, name, done)
+		return
+	}
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: *h.win, Title: title, DefaultPath: name, Filters: filters(exts), CreateDirectories: true})
 	if err != nil {
-		return ""
+		path = ""
 	}
-	return path
+	done(path)
 }
 
-func (h host) ChooseFolder(title string) string {
+func (h host) ChooseFolder(title string, done func(string)) {
+	if docs != nil {
+		docs.openFiles(*h.win, nil, true, false, func(p []string) {
+			if len(p) == 0 {
+				done("")
+				return
+			}
+			done(p[0])
+		})
+		return
+	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: *h.win, Title: title, Directory: true, CreateDirectories: true})
 	if err != nil || len(paths) == 0 {
-		return ""
+		done("")
+		return
 	}
-	return paths[0]
+	done(paths[0])
+}
+
+func (h host) Bookmark(path string) []byte {
+	if docs == nil {
+		return nil
+	}
+	return docs.marks[path]
 }
 
 func (h host) Confirm(message, detail, ok string) bool {
@@ -110,6 +136,9 @@ func openProject(path string) {
 	}
 	abs, _ := filepath.Abs(path)
 	mygo.App.AddRecentDocument(abs)
+	if docs != nil {
+		docs.opened(abs, &p)
+	}
 	if p.Name == "" {
 		p.Name = strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
 	}

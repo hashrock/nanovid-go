@@ -204,8 +204,9 @@ func (st *Studio) importDialog() {
 	if h == nil {
 		return
 	}
-	files := h.OpenFiles("素材を読み込む", []string{"mp4", "mov", "m4v", "wav", "mp3", "m4a", "aac", "png", "jpg", "jpeg", "gif"}, true)
-	st.importFiles(files, false)
+	h.OpenFiles("素材を読み込む", []string{"mp4", "mov", "m4v", "wav", "mp3", "m4a", "aac", "png", "jpg", "jpeg", "gif"}, true, func(files []string) {
+		st.importFiles(files, false)
+	})
 }
 
 // importFiles は素材を調べて登録する。appendAtEnd なら末尾に並べる。
@@ -223,6 +224,15 @@ func (st *Studio) importFiles(files []string, appendAtEnd bool) {
 		}
 		return
 	}
+	// iPad では、次に開いたときにも読めるよう素材ごとにブックマークを持たせる。
+	marks := map[string][]byte{}
+	if h := st.o.Host; h != nil {
+		for _, p := range paths {
+			if b := h.Bookmark(p); b != nil {
+				marks[p] = b
+			}
+		}
+	}
 	c := st.ctx
 	go func() {
 		var assets []model.Asset
@@ -232,6 +242,9 @@ func (st *Studio) importFiles(files []string, appendAtEnd bool) {
 			if err != nil {
 				errs = append(errs, err)
 				continue
+			}
+			if b := marks[p]; b != nil {
+				a.Bookmark = b
 			}
 			assets = append(assets, a)
 		}

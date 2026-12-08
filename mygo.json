@@ -16,5 +16,36 @@
   ],
   "macos": {
     "entitlements": "entitlements.plist"
+  },
+  "ios": {
+    "team": "5WLLZHK49R",
+    "infoPlist": {
+      "LSSupportsOpeningDocumentsInPlace": true,
+      "CFBundleDocumentTypes": [
+        {
+          "CFBundleTypeName": "Nanovid Project",
+          "CFBundleTypeRole": "Editor",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "com.hashrock.nanovid.project"
+          ],
+          "LSTypeIsPackage": true
+        }
+      ],
+      "UTImportedTypeDeclarations": [
+        {
+          "UTTypeIdentifier": "com.hashrock.nanovid.project",
+          "UTTypeDescription": "Nanovid Project",
+          "UTTypeConformsTo": [
+            "com.apple.package"
+          ],
+          "UTTypeTagSpecification": {
+            "public.filename-extension": [
+              "nanovid"
+            ]
+          }
+        }
+      ]
+    }
   }
 }
