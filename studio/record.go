@@ -136,18 +136,16 @@ func (st *Studio) recordControl() {
 	if !st.CanRecord() {
 		return
 	}
-	ui.Show(st.rec.on.Get, func() {
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.ProgressBar(st.rec.level.Get).Label("録音の音量").Style(s.Width(80))
-			ui.Text(func() string { return clock(st.rec.elapsed.Get()) }).Style(tabular, s.FontSize(12))
-			icons.Button(icons.Stop, "止める").Tooltip("録音を止めて、録り始めた所に置く").OnClick(st.ToggleRecording)
-		})
-	}, func() {
-		ui.Button("").Label("録音").Tooltip("マイクから録音して、再生ヘッドの所に置く").OnClick(st.ToggleRecording).Children(func() {
-			ui.Icon(icons.Mic).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Danger))
-			ui.Text("録音").Style(s.NoWrap(true))
-		})
-	})
+	// ツールバーの直下に置く（Show で包むと、触れるまで地を描かない見た目が外れる）。
+	off := func() bool { return !st.rec.on.Get() }
+	ui.Button("").Label("録音").Tooltip("マイクから録音して、再生ヘッドの所に置く").OnClick(st.ToggleRecording).Children(func() {
+		ui.Icon(icons.Mic)
+	}).Hidden(st.rec.on.Get)
+	ui.Button("").Label("止める").Tooltip("録音を止めて、録り始めた所に置く").OnClick(st.ToggleRecording).Children(func() {
+		ui.Icon(icons.Stop).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Danger))
+	}).Hidden(off).Style(quiet)
+	ui.ProgressBar(st.rec.level.Get).Label("録音の音量").Style(s.Width(60)).Hidden(off)
+	ui.Text(func() string { return clock(st.rec.elapsed.Get()) }).Style(tabular, s.FontSize(12), s.TextColor(s.Palette.Danger)).Hidden(off)
 }
 
 // exportRecordingsDialog は録音を選んだフォルダへ写す（ids が空ならすべて）。

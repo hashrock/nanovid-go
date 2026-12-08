@@ -77,4 +77,11 @@ var (
 	Forward  = load("bring-to-front")
 	Backward = load("send-to-back")
 	Close    = load("x")
+
+	// 窓の枠
+	Library   = load("panel-left")
+	Inspector = load("panel-right")
+	Share     = load("share")
+	Minus     = load("minus")
+	Waveform  = load("audio-waveform")
 )

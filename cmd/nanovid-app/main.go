@@ -149,6 +149,8 @@ func show(st *editor.Store) {
 		Height:    900,
 		MinWidth:  960,
 		MinHeight: 640,
+		// 題は窓の中で描く（studio の titleBar）。信号機のボタンだけ残す。
+		TitleBarStyle: mygo.TitleBarHiddenInset,
 		Content: ui.View(func() {
 			sv.View()
 			ui.Watch(sv.Title, func(t, _ string) {

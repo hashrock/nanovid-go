@@ -38,6 +38,8 @@ type Options struct {
 	// ExportCommand は書き出し役を起こすコマンド（exportjob.Arg を足して起こす）。
 	// アプリは自分自身を渡す。
 	ExportCommand []string
+	// ShowPanels は素材の欄とインスペクタを最初から出す（既定は隠して、プレビューとタイムラインだけ）。
+	ShowPanels bool
 }
 
 // Host は画面から OS に頼むこと（アプリが渡す。試験では差し替える）。
@@ -83,6 +85,11 @@ type Studio struct {
 	rec        *recorder           // マイクの録音
 	locale     *ui.Signal[string]  // 字幕の自動生成の言語
 
+	// 窓の左右の欄（⌘1 素材、⌘2 インスペクタ）。既定は隠して、編集対象に集中させる。
+	showLibrary   *ui.Signal[bool]
+	showInspector *ui.Signal[bool]
+	mcpOn         *ui.Signal[bool] // AI 操作（MCP）を受け付けているか
+
 	templates *templateEditor
 
 	ctx *ui.Context
@@ -110,6 +117,10 @@ func New(st *editor.Store, o Options) *Studio {
 		bottomTab:  ui.NewSignal(0),
 		rec:        newRecorder(),
 		locale:     ui.NewSignal("ja-JP"),
+
+		showLibrary:   ui.NewSignal(o.ShowPanels),
+		showInspector: ui.NewSignal(o.ShowPanels),
+		mcpOn:         ui.NewSignal(SharedMCP().Running()),
 	}
 }
 
@@ -289,47 +300,59 @@ func (st *Studio) View() {
 	st.templates = st.newTemplateEditor()
 	st.templates.View()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		st.toolbar()
-		ui.Divider()
+		st.titleBar()
 		ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(200)).Children(func() {
-			st.library()
-			ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
-				ui.Dynamic(func() {
-					p := st.prev.Get()
-					if p == nil {
-						ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Background(s.Hex("#000000")), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
-							ui.Text("プレビュー").Style(s.TextColor(s.Hex("#888888")))
-							ui.Text(st.previewErr.Get).Style(s.FontSize(12), s.TextColor(s.Hex("#888888")))
-						})
-						return
-					}
-					p.Attach()
-					p.VideoView()
-					p.Transport()
-				})
+			ui.Show(st.showLibrary.Get, func() {
+				st.library()
+				ui.Divider()
 			})
-			st.inspector()
+			st.previewArea()
+			ui.Show(st.showInspector.Get, func() {
+				ui.Divider()
+				st.inspector()
+			})
 		})
 		ui.Divider()
 		st.timelineView()
-		st.statusBar()
+		ui.Show(func() bool {
+			st.rev.Get()
+			return st.busy.Get() != "" || st.St.Message != ""
+		}, st.statusBar)
 	})
 }
 
+// stage はプレビューのまわりの地（Swift 版と同じ明るさの灰色）。絵の黒と分かれ、目が絵に向く。
+var stage = s.Hex("#a6a6a6")
+
+// previewArea はプレビュー。灰色の地の真ん中にキャンバスを置く。
+func (st *Studio) previewArea() {
+	ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Background(stage)).Children(func() {
+		ui.Dynamic(func() {
+			p := st.prev.Get()
+			if p == nil {
+				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+					msg := st.previewErr.Get()
+					if msg == "" {
+						msg = "タイムラインに素材かテキストを置いてください"
+					}
+					ui.Text(msg).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Hex("#ffffff").Alpha(0.85)))
+				})
+				return
+			}
+			p.Attach()
+			p.VideoView()
+		})
+	})
+}
+
+// statusBar は作業の進み具合と、知らせ（何かしているか、言うことがあるときだけ出す）。
 func (st *Studio) statusBar() {
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 12), s.Gap(12), s.Align(s.Center), panel).Children(func() {
 		ui.Text(func() string {
 			st.rev.Get()
-			p := &st.St.Project
-			c := p.Canvas
-			return fmt.Sprintf("%d×%d・%dfps・書き出す範囲 %s – %s（%s）", c.Width, c.Height, c.FPS,
-				clock(p.OutputStart()), clock(p.OutputEnd()), clock(p.Duration()))
-		}).Style(muted, tabular)
-		ui.Spacer()
-		ui.Text(func() string {
-			st.rev.Get()
 			return st.St.Message
 		}).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
+		ui.Spacer()
 		ui.Show(func() bool { return st.busy.Get() != "" }, func() {
 			ui.Text(st.busy.Get).Style(muted)
 			ui.ProgressBar(st.progress).Style(s.Width(160))

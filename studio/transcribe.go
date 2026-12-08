@@ -127,11 +127,9 @@ func (st *Studio) transcribe(tr macav.Transcriber, locale, templateID string, do
 }
 
 // autoSubtitlesMenu は字幕タブの「自動生成」。言語とテンプレートを選んで作る。
-func (st *Studio) autoSubtitlesMenu() {
-	if !st.CanTranscribe() {
-		return
-	}
-	icons.MenuButton(icons.Captions, "音声から字幕を作る", func(m *ui.Menu) {
+// autoSubtitlesMenu は「音声から字幕を作る」のボタン（CanTranscribe のときだけ置く）。
+func (st *Studio) autoSubtitlesMenu() ui.Element {
+	return icons.MenuButton(icons.Captions, "音声から字幕を作る", func(m *ui.Menu) {
 		for _, l := range transcribeLocales {
 			m.Item("言語: " + l.Name).Checked(st.locale.Peek() == l.ID).
 				OnClick(func() { st.locale.Set(l.ID) })

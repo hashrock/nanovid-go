@@ -270,7 +270,7 @@ func (p *Preview) View() {
 	p.Shortcuts()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Row().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-			p.VideoView()
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(s.Hex("#000000"))).Children(p.VideoView)
 			p.sidebar()
 		})
 		p.Transport()
@@ -300,7 +300,7 @@ func (p *Preview) Shortcuts() {
 
 // VideoView は絵だけ（黒地に縦横比を保って収める）。
 func (p *Preview) VideoView() {
-	ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(s.Hex("#000000")), s.Padding(8)).Children(func() {
+	ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Padding(12)).Children(func() {
 		v := ui.Video(p.Player).Fit(ui.Contain).Label("プレビュー").Style(s.Width(s.Fill), s.Height(s.Fill))
 		v.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			if bm := p.still.Peek(); bm != nil && !p.Player.Playing() && (p.stillAt == p.shown.Peek() || p.playerAt != p.shown.Peek()) {

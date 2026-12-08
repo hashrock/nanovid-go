@@ -50,7 +50,7 @@ func sampleStudioWith(t *testing.T, opt func(*Options)) (*Studio, *ui.Tester) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := Options{Mute: true, PreviewWidth: 480, RebuildDelay: time.Millisecond, ExportCommand: []string{cli}, Preview: preview.Options{NoStill: true}}
+	o := Options{Mute: true, PreviewWidth: 480, RebuildDelay: time.Millisecond, ExportCommand: []string{cli}, Preview: preview.Options{NoStill: true}, ShowPanels: true}
 	if opt != nil {
 		opt(&o)
 	}
@@ -227,12 +227,13 @@ func TestStudioExportAndSilence(t *testing.T) {
 }
 
 // NANOVID_SHOT に PNG のパスを渡すと、編集画面を描いて書き出す（見た目の確認用）。
+// 素材の欄とインスペクタは隠した既定の見た目。NANOVID_SHOT_PANELS=1 なら出して撮る。
 func TestStudioScreenshot(t *testing.T) {
 	out := os.Getenv("NANOVID_SHOT")
 	if out == "" {
 		t.Skip("NANOVID_SHOT が無い")
 	}
-	st, tt := sampleStudio(t)
+	st, tt := sampleStudioWith(t, func(o *Options) { o.ShowPanels = os.Getenv("NANOVID_SHOT_PANELS") == "1" })
 	x0, y := laneY(tt, 0)
 	tt.ClickAt(ui.Point{X: x0 + 1*float32(st.zoom.Peek()), Y: y})
 	st.SetPlayhead(1.2)

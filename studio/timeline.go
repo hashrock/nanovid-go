@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	rulerH   = 24
-	rowH     = 44
-	headerW  = 216
+	rulerH   = 18
+	rowH     = 30 // クリップ（24）と上下の間（3 ずつ）
+	headerW  = 148
 	edgeGrab = 6 // クリップの端をつかめる幅（DIP）
 	minZoom  = 4
 	maxZoom  = 1200
@@ -93,47 +93,80 @@ func (st *Studio) timelineView() {
 	})
 }
 
-// timelineBar はタイムラインの上の操作（拡大縮小・トラックの追加）。
-func (st *Studio) timelineBar() {
-	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), panel).Children(func() {
-		ui.Segmented(st.bottomTab, "タイムライン", "字幕")
-		ui.Show(func() bool { return st.bottomTab.Get() == 1 }, st.autoSubtitlesMenu)
-		ui.Spacer()
-		icons.Button(icons.Plus, "映像トラック").Label("映像トラックを足す").Tooltip("映像トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackVideo) })
-		icons.Button(icons.Plus, "音声トラック").Label("音声トラックを足す").Tooltip("音声トラックを足す").OnClick(func() { st.St.AddTrack(model.TrackAudio) })
-		ui.Divider().Style(s.Height(20))
-		icons.IconButton(icons.ZoomOut, "縮小").OnClick(func() { st.zoomBy(0.8, -1) })
-		icons.IconButton(icons.ZoomIn, "拡大").OnClick(func() { st.zoomBy(1.25, -1) })
-		icons.IconButton(icons.Fit, "全体を表示").OnClick(st.zoomToFit)
-	})
-}
-
 func (st *Studio) trackHeaders() {
 	ui.Column().Style(s.Width(headerW), panel).Children(func() {
 		ui.Box().Style(s.Height(rulerH))
 		ui.Dynamic(func() {
 			p := st.project()
 			for _, t := range lanes(p) {
-				id := t.ID
-				ui.Row().Style(s.Height(rowH), s.Padding(0, 6), s.Gap(4), s.Align(s.Center)).Children(func() {
-					ui.Text(t.Name).Style(s.Grow(1), s.FontSize(12), s.MaxLines(1)).Tooltip(t.Name)
-					if t.Kind == model.TrackAudio || t.Kind == model.TrackVideo {
-						st.trackToggle(id, "消音", t.IsMuted, icons.Muted, icons.Sound, func(t *model.Track) { t.IsMuted = !t.IsMuted })
-					}
-					if t.Kind == model.TrackVideo {
+				id, kind := t.ID, t.Kind
+				ui.Row().Group().Style(s.Height(rowH), s.Padding(0, 4, 0, 8), s.Gap(5), s.Align(s.Center)).Children(func() {
+					ui.Icon(trackIcon(p, t)).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+					ui.Text(t.Name).Style(s.Grow(1), s.FontSize(11), s.MaxLines(1)).Tooltip(t.Name)
+					if kind == model.TrackVideo {
 						st.trackToggle(id, "隠す", t.IsHidden, icons.Hidden, icons.Shown, func(t *model.Track) { t.IsHidden = !t.IsHidden })
 					}
+					st.trackToggle(id, "消音", t.IsMuted, icons.Muted, icons.Sound, func(t *model.Track) { t.IsMuted = !t.IsMuted })
 					st.trackToggle(id, "固定", t.IsLocked, icons.Locked, icons.Unlocked, func(t *model.Track) { t.IsLocked = !t.IsLocked })
-					icons.IconButton(icons.More, "トラックのメニュー").Menu(func(m *ui.Menu) {
-						m.Item("上へ").OnClick(func() { st.moveLane(id, -1) })
-						m.Item("下へ").OnClick(func() { st.moveLane(id, 1) })
-						m.Separator()
-						m.Item("トラックを消す").Danger().OnClick(func() { st.St.RemoveTrack(id) })
-					}).Label(t.Name + " のメニュー").Style(trackButton)
-				})
+				}).Label(t.Name).ContextMenu(func(m *ui.Menu) { st.trackMenu(m, id) })
 			}
 		})
 	})
+}
+
+// trackMenu はトラックの見出しの右クリック。
+func (st *Studio) trackMenu(m *ui.Menu, id string) {
+	i := st.St.TrackIndex(id)
+	if i < 0 {
+		return
+	}
+	t := st.St.Project.Tracks[i]
+	flip := func(f func(t *model.Track)) func() { return func() { st.St.UpdateTrack(id, f) } }
+	if t.Kind == model.TrackVideo {
+		m.Item(map[bool]string{true: "トラックを表示", false: "トラックを隠す"}[t.IsHidden]).OnClick(flip(func(t *model.Track) { t.IsHidden = !t.IsHidden }))
+	}
+	m.Item(map[bool]string{true: "消音をやめる", false: "消音"}[t.IsMuted]).OnClick(flip(func(t *model.Track) { t.IsMuted = !t.IsMuted }))
+	m.Item(map[bool]string{true: "固定をやめる", false: "固定"}[t.IsLocked]).OnClick(flip(func(t *model.Track) { t.IsLocked = !t.IsLocked }))
+	m.Separator()
+	m.Item("上へ").OnClick(func() { st.moveLane(id, -1) })
+	m.Item("下へ").OnClick(func() { st.moveLane(id, 1) })
+	m.Separator()
+	m.Item("トラックを消す").Danger().OnClick(func() { st.St.RemoveTrack(id) })
+}
+
+// clipIcon はクリップの種類のアイコン（種類は色でなくアイコンで見分ける。Swift 版と同じ）。
+func clipIcon(p *model.Project, t *model.Track, c *model.Clip) *ui.SVG {
+	switch {
+	case c.Content.Text != nil:
+		return icons.Text
+	case t.Kind == model.TrackAudio:
+		return icons.Waveform
+	case c.Content.Media != nil:
+		if a := p.Asset(c.Content.Media.AssetID); a != nil && a.Kind == model.AssetImage {
+			return icons.Image
+		}
+	}
+	return icons.Video
+}
+
+// trackIcon はトラックの見出しのアイコン。載っているクリップが全部同じ種類ならそのアイコン、
+// 混ざっているか空なら映像（音声のトラックは波形）。
+func trackIcon(p *model.Project, t *model.Track) *ui.SVG {
+	if t.Kind == model.TrackAudio {
+		return icons.Waveform
+	}
+	var one *ui.SVG
+	for i := range t.Clips {
+		ic := clipIcon(p, t, &t.Clips[i])
+		if one != nil && ic != one {
+			return icons.Video
+		}
+		one = ic
+	}
+	if one == nil {
+		return icons.Video
+	}
+	return one
 }
 
 // moveLane は表示の上下でトラックを動かす。映像は表示が逆順なので向きを反す。
@@ -155,22 +188,18 @@ func (st *Studio) moveLane(id string, dir int) {
 	}
 }
 
-// trackButton はトラックの見出しの小さなボタン。
-var trackButton = s.Of(s.Padding(3), s.FontSize(13))
-
-// trackToggle はトラックの切り替え（消音・隠す・固定）。オンのときは onIcon を目立たせる。
+// trackToggle はトラックの切り替え（隠す・消音・固定）。オンのときはいつも、オフのときは
+// 見出しにポインタが乗ったときだけ出す（ふだんは見出しを名前だけにする）。
 func (st *Studio) trackToggle(id, label string, on bool, onIcon, offIcon *ui.SVG, flip func(t *model.Track)) {
 	icon := offIcon
+	look := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.TextColor(s.Palette.TextMuted))
 	if on {
 		icon = onIcon
+		look = s.TextColor(s.Hex("#ea7a10"))
 	}
-	b := icons.IconButton(icon, label).OnClick(func() { st.St.UpdateTrack(id, flip) })
-	b.Style(trackButton, s.Dynamic(func() s.Attr {
-		if on {
-			return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Hex("#ffffff")))
-		}
-		return s.Of()
-	}))
+	ui.Button("").Label(label).Tooltip(label).OnClick(func() { st.St.UpdateTrack(id, flip) }).Children(func() {
+		ui.Icon(icon).Style(s.Width(12), s.Height(12))
+	}).Style(s.Padding(2), look)
 }
 
 // MARK: - 横スクロール
@@ -210,6 +239,7 @@ func (st *Studio) hScrollbar() {
 			total = frozen
 		}
 		x, w := thumb(ui.Rect{W: r.W}, total)
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + 3, W: r.W, H: h - 6}, s.Palette.TextMuted.Alpha(0.10), (h-6)/2)
 		c := s.Palette.TextMuted.Alpha(0.35)
 		if grab >= 0 {
 			c = s.Palette.TextMuted.Alpha(0.6)
@@ -288,6 +318,9 @@ func (st *Studio) zoomBy(f float64, at float32) {
 	st.zoom.Set(z)
 	st.scrollX.Set(max(0, anchor-ax/z))
 }
+
+// zoomTo は拡大率を z にする（再生ヘッドの位置を動かさずに）。
+func (st *Studio) zoomTo(z float64) { st.zoomBy(z/st.zoom.Peek(), -1) }
 
 func (st *Studio) zoomToFit() {
 	end := max(st.St.Project.ContentEnd(), st.St.Project.OutputEnd(), 5)
@@ -493,23 +526,6 @@ func (st *Studio) dragTo(d *drag, ev ui.PointerEvent) {
 	}
 }
 
-func clipColor(p *model.Project, c *model.Clip) s.Color {
-	switch {
-	case c.Content.Text != nil:
-		return s.Hex("#c77d2e")
-	case c.Content.Media != nil:
-		if a := p.Asset(c.Content.Media.AssetID); a != nil {
-			switch a.Kind {
-			case model.AssetAudio:
-				return s.Hex("#3f8f5a")
-			case model.AssetImage:
-				return s.Hex("#2f8a8a")
-			}
-		}
-	}
-	return s.Hex("#3d6fb6")
-}
-
 func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 	proj := &st.St.Project
 	zoom := st.zoom.Peek()
@@ -524,16 +540,11 @@ func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 	ox, oy := r.X, r.Y
 	x := func(t float64) float32 { return ox + st.xOf(t) }
 
+	// 地。トラックは灰色、クリップは白で、枠を付けずに明暗だけで分ける（Swift 版と同じ）。
 	p.Fill(r, s.Palette.Background, 0)
-	// 書き出す範囲の外を暗く
-	outA, outB := x(proj.OutputStart()), x(proj.OutputEnd())
-	dim := s.RGBA(0, 0, 0, 0.18)
-	if outA > ox {
-		p.Fill(ui.Rect{X: ox, Y: oy, W: outA - ox, H: r.H}, dim, 0)
-	}
-	if outB < ox+r.W {
-		p.Fill(ui.Rect{X: outB, Y: oy, W: ox + r.W - outB, H: r.H}, dim, 0)
-	}
+	lanesTop := oy + rulerH
+	nLanes := len(lanes(proj))
+	p.Fill(ui.Rect{X: ox, Y: lanesTop, W: r.W, H: float32(nLanes * rowH)}, laneColor, 0)
 
 	// ルーラー
 	p.Fill(ui.Rect{X: ox, Y: oy, W: r.W, H: rulerH}, s.Palette.Surface, 0)
@@ -550,18 +561,19 @@ func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 			continue
 		}
 		xx := x(t)
-		p.Line(xx, oy+rulerH-8, xx, oy+rulerH, 1, s.Palette.TextMuted)
-		text(rulerLabel(t, step), xx+3, oy+3, 10, s.Palette.TextMuted, 0)
+		p.Line(xx, oy+rulerH-5, xx, oy+rulerH, 1, s.Palette.TextMuted.Alpha(0.6))
+		text(rulerLabel(t, step), xx+3, oy+3, 9, s.Palette.TextMuted, 0)
 	}
-	p.Fill(ui.Rect{X: outA, Y: oy + rulerH - 3, W: outB - outA, H: 3}, s.Palette.Accent, 0)
+	p.Line(ox, oy+rulerH-0.5, ox+r.W, oy+rulerH-0.5, 1, s.Palette.Border)
 
 	// トラック
 	for i, l := range lanes(proj) {
-		top := oy + rulerH + float32(i*rowH)
+		top := lanesTop + float32(i*rowH)
 		if l.IsLocked {
-			p.Fill(ui.Rect{X: ox, Y: top, W: r.W, H: rowH}, s.RGBA(128, 128, 128, 0.12), 0)
+			for xx := ox - float32(math.Mod(float64(st.xOf(0)), 8)); xx < ox+r.W; xx += 8 {
+				p.Line(xx, top+rowH, xx+rowH, top, 1, s.RGBA(255, 255, 255, 0.12))
+			}
 		}
-		p.Line(ox, top+rowH, ox+r.W, top+rowH, 1, s.Palette.Border)
 		for ci := range l.Clips {
 			c := &l.Clips[ci]
 			x0, x1 := x(c.Start), x(c.End())
@@ -569,19 +581,19 @@ func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 				continue
 			}
 			box := ui.Rect{X: x0, Y: top + 3, W: max(2, x1-x0-1), H: rowH - 6}
-			col := clipColor(proj, c)
+			fill, ink := clipFill, clipInk
 			if l.IsHidden || l.IsMuted {
-				col = col.Alpha(0.45)
+				fill, ink = clipFill.Alpha(0.55), clipInk.Alpha(0.5)
 			}
-			p.Fill(box, col, 4)
-			// フェード
+			p.Fill(box, fill, 4)
+			// フェード：端から内へ薄くなる影
 			if c.Fade.In > 0 {
-				fx := float32(c.Fade.In * zoom)
-				p.Line(box.X, box.Y+box.H, box.X+fx, box.Y, 1, s.RGBA(255, 255, 255, 0.7))
+				fw := min(box.W, float32(c.Fade.In*zoom))
+				p.FillGradient(ui.Rect{X: box.X, Y: box.Y, W: fw, H: box.H}, ui.LinearGradient{From: s.RGBA(0, 0, 0, 0.3), To: s.RGBA(0, 0, 0, 0), Angle: 90}, 4)
 			}
 			if c.Fade.Out > 0 {
-				fx := float32(c.Fade.Out * zoom)
-				p.Line(box.X+box.W-fx, box.Y, box.X+box.W, box.Y+box.H, 1, s.RGBA(255, 255, 255, 0.7))
+				fw := min(box.W, float32(c.Fade.Out*zoom))
+				p.FillGradient(ui.Rect{X: box.X + box.W - fw, Y: box.Y, W: fw, H: box.H}, ui.LinearGradient{From: s.RGBA(0, 0, 0, 0), To: s.RGBA(0, 0, 0, 0.3), Angle: 90}, 4)
 			}
 			label := c.Name
 			if c.Content.Text != nil {
@@ -591,21 +603,52 @@ func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 					}
 				}
 			}
-			if box.W > 16 {
-				text(label, box.X+5, box.Y+5, 11, s.Hex("#ffffff"), box.W-8)
-			}
+			p.Clip(box, 4, func() {
+				lx := box.X + 7
+				if box.W > 26 {
+					p.Icon(clipIcon(proj, l, c), ui.Rect{X: lx, Y: box.Y + (box.H-12)/2, W: 12, H: 12}, ink)
+					lx += 17
+				}
+				if w := box.X + box.W - lx - 5; w > 12 {
+					drawLabel(p, label, lx, box.Y+(box.H-15)/2, w, ink)
+				}
+			})
 			if st.St.Selected[c.ID] {
-				p.Border(box, s.Hex("#ffffff"), 2, 4)
-				p.Border(ui.Rect{X: box.X - 1, Y: box.Y - 1, W: box.W + 2, H: box.H + 2}, s.Palette.Accent, 1, 5)
+				p.Border(box, s.Palette.Accent, 2.5, 4)
 			}
 		}
 	}
 
+	// 書き出す範囲の外は地をかぶせて薄く、範囲の両端はルーラーに旗を立てる。
+	outA, outB := x(proj.OutputStart()), x(proj.OutputEnd())
+	wash := s.Palette.Background.Alpha(0.55)
+	if outA > ox {
+		p.Fill(ui.Rect{X: ox, Y: lanesTop, W: outA - ox, H: r.H - rulerH}, wash, 0)
+	}
+	if outB < ox+r.W {
+		p.Fill(ui.Rect{X: outB, Y: lanesTop, W: ox + r.W - outB, H: r.H - rulerH}, wash, 0)
+	}
+	flag := func(xx float32, right bool) {
+		var f ui.Path
+		d := float32(7)
+		if !right {
+			d = -7
+		}
+		f.MoveTo(xx, oy)
+		f.LineTo(xx+d, oy)
+		f.LineTo(xx, oy+9)
+		f.Close()
+		p.FillPath(&f, s.Palette.Accent)
+		p.Line(xx, oy, xx, oy+rulerH, 1.5, s.Palette.Accent)
+	}
+	flag(outA, true)
+	flag(outB, false)
+
 	// 切り抜きの印
 	if r0, ok := st.St.PendingExtract(); ok {
 		a, b := x(r0.Start), x(r0.End)
-		p.Fill(ui.Rect{X: a, Y: oy, W: max(1, b-a), H: r.H}, s.RGBA(220, 50, 50, 0.18), 0)
-		p.Line(a, oy, a, oy+r.H, 1, s.RGBA(220, 50, 50, 0.9))
+		p.Fill(ui.Rect{X: a, Y: oy, W: max(1, b-a), H: r.H}, s.RGBA(249, 115, 22, 0.16), 0)
+		p.Line(a, oy, a, oy+r.H, 2, s.RGBA(249, 115, 22, 1))
 	}
 	// 矩形選択
 	if d.kind == dragBand && d.moved {
@@ -630,6 +673,34 @@ func (st *Studio) paintTimeline(p *ui.Painter, r ui.Rect, d *drag) {
 	tri.LineTo(ph, oy+7)
 	tri.Close()
 	p.FillPath(&tri, s.Hex("#e5484d"))
+}
+
+// タイムラインの色（Swift 版の TimelinePalette のライト）。
+var (
+	laneColor = s.Hex("#9e9e9e")
+	clipFill  = s.Hex("#ffffff")
+	clipInk   = s.Hex("#000000")
+	clipLabel = s.Of(s.FontSize(12), s.FontWeight(s.Medium))
+)
+
+// drawLabel は str を 1 行で描く。w に収まらなければ、はみ出すぶんを「…」にする。
+func drawLabel(p *ui.Painter, str string, x, y, w float32, c s.Color) {
+	l := p.ShapeText(str, clipLabel, 0)
+	if l.Width <= w {
+		p.Text(l, x, y, c)
+		return
+	}
+	r := []rune(str)
+	lo, hi := 0, len(r) // r[:lo] に「…」を足すと収まる、r[:hi] では収まらない
+	for lo+1 < hi {
+		mid := (lo + hi) / 2
+		if p.ShapeText(string(r[:mid])+"…", clipLabel, 0).Width <= w {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	p.Text(p.ShapeText(string(r[:lo])+"…", clipLabel, 0), x, y, c)
 }
 
 func abs32(v float32) float32 {
