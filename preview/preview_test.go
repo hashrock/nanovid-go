@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/hashrock/nanovid-go/internal/check"
 	"github.com/hashrock/nanovid-go/internal/sample"
 	"github.com/hashrock/nanovid-go/model"
 	"github.com/hashrock/nanovid-go/render"
@@ -78,7 +79,7 @@ func TestPreviewControls(t *testing.T) {
 		t.Errorf("1 秒再生して止めたら %d コマ目", f)
 	}
 	// バインディングの外でシグナルを読んで、変化に付いていけない所が無いこと。
-	if u := tt.Untracked(); len(u) > 0 {
+	if u := check.AppReads(tt.Untracked()); len(u) > 0 {
 		t.Errorf("追跡されていない読み取り: %v", u)
 	}
 }

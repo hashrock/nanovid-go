@@ -3,7 +3,7 @@
 [nanovid](../nanovid)（Swift / AVFoundation）を [MyGo](https://mygo.run/) で作り直したもの。
 画面は MyGo のネイティブ UI（WebView なし）。レンダラ・編集アプリ・MCP・検査用 CLI がある。
 
-- Go 1.27 以上、MyGo v1.0.0-beta.2
+- Go 1.27 以上、MyGo v1.0.0-beta.8（`replace` なし。本家のタグをそのまま使う）
 - 既存の `.nanovid`（Swift 版の `project.json`）をそのまま読み書きできる
 
 ## 構成
