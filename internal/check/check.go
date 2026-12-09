@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	mrender "github.com/egoist/mygo/plugins/render"
@@ -139,4 +140,17 @@ func neighbor(i, frames int) int {
 		return i - 1
 	}
 	return -1
+}
+
+// AppReads は ui.Tester の Untracked などが返す場所から、MyGo 自身のコードのものを除く。
+// MyGo v1.0.0-beta.5（#3017）から、plugins/render が 1 コマを描くときに Context.Theme を
+// バインディングの外で読むのが報告に入る。これはアプリのコードではないので見ない。
+func AppReads(at []string) []string {
+	var out []string
+	for _, a := range at {
+		if !strings.Contains(a, "/github.com/egoist/mygo@") {
+			out = append(out, a)
+		}
+	}
+	return out
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/hashrock/nanovid-go/editor"
+	"github.com/hashrock/nanovid-go/internal/check"
 	"github.com/hashrock/nanovid-go/internal/sample"
 	"github.com/hashrock/nanovid-go/model"
 	"github.com/hashrock/nanovid-go/preview"
@@ -159,7 +160,7 @@ func TestStudioEditing(t *testing.T) {
 	if !tt.HasText("フェード（秒）") || !tt.HasText("不透明度") {
 		t.Errorf("インスペクタ: %q", tt.Texts())
 	}
-	if u := tt.Untracked(); len(u) > 0 {
+	if u := check.AppReads(tt.Untracked()); len(u) > 0 {
 		t.Errorf("追跡されていない読み取り: %v", u)
 	}
 }
